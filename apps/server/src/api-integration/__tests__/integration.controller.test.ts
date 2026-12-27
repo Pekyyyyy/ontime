@@ -24,7 +24,7 @@ afterEach(() => logger.shutdown());
 
 describe('dispatchFromAdapter()', () => {
   it('logs who sent an action which changes playback', () => {
-    void dispatchFromAdapter('pause', undefined, 'ws', 'Stage manager');
+    void dispatchFromAdapter('pause', undefined, 'ws', { id: 'a', name: 'Stage manager', type: 'ontime' });
     void dispatchFromAdapter('PAUSE', undefined, 'osc');
 
     expect(entries.map(({ origin, text }) => ({ origin, text }))).toEqual([

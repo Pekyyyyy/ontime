@@ -344,6 +344,7 @@ export const demoDb: DatabaseModel = {
     timeFormat: '24',
     language: 'en',
     auxTimerNames: ['', '', ''],
+    cueControl: 'ontime',
   },
   viewSettings: {
     dangerColor: '#ff7300',

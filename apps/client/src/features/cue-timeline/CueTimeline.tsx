@@ -1,5 +1,5 @@
 import { OntimeEvent, RundownCues, TimelineCue, TimelineCueId, isOntimeEvent } from 'ontime-types';
-import { getTimelineEventSpans, isOneShotCue, millisToString } from 'ontime-utils';
+import { getTimelineEventSpans, isCueStandingBy, isOneShotCue, millisToString } from 'ontime-utils';
 import {
   CSSProperties,
   KeyboardEvent,
@@ -25,6 +25,7 @@ import { setCuePlayback } from '../../common/hooks/useSocket';
 import { cx } from '../../common/utils/styleUtils';
 import { AppMode } from '../../ontimeConfig';
 import { useEventSelection } from '../rundown/useEventSelection';
+import CueControlStatus from './CueControlStatus';
 import CueInspector from './CueInspector';
 import {
   CueDragKind,
@@ -38,7 +39,6 @@ import {
   makeCueAt,
   makeCueBetween,
   makeTimelineModelFromSpans,
-  removeCue,
   snapToGrid,
 } from './cueTimeline.utils';
 import { useCueLive } from './useCueLive';
@@ -115,7 +115,7 @@ export default function CueTimeline({
   const live = useCueLive(rundown, isLoaded);
   const { data: customFields } = useCustomFields();
   const { updateEntry } = useEntryActionsContext();
-  const { setCues } = useTimelineCueActions();
+  const { saveCue, deleteCue } = useTimelineCueActions();
   const setSingleEntrySelection = useEventSelection((state) => state.setSingleEntrySelection);
 
   /** pixels per minute */
@@ -289,10 +289,10 @@ export default function CueTimeline({
     }
 
     if (current.target === 'create' && preview?.cue) {
-      void setCues({ ...cues, [preview.cue.id]: preview.cue });
+      void saveCue(preview.cue);
       setSelectedCueId(preview.cue.id);
     } else if (current.target === 'cue' && preview?.cue) {
-      void setCues({ ...cues, [preview.cue.id]: preview.cue });
+      void saveCue(preview.cue);
     } else if (current.target === 'event' && preview?.patch) {
       void updateEntry(preview.patch);
     }
@@ -326,24 +326,21 @@ export default function CueTimeline({
     const time = rangeStart + (pointer.main - mainOffset) / pxPerMs;
     const cue = makeCueAt(track.key, snapToGrid(time, grid), baseModel.spans, snapMs);
     if (!cue) return;
-    void setCues({ ...cues, [cue.id]: cue });
+    void saveCue(cue);
     setSelectedCueId(cue.id);
   };
 
-  const deleteCue = useCallback(
-    (cueId: TimelineCueId) => {
-      void setCues(removeCue(cues, cueId, baseModel.spans, baseModel.resolved));
-      setSelectedCueId(null);
-    },
-    [cues, baseModel, setCues],
-  );
+  const handleDelete = (cueId: TimelineCueId) => {
+    void deleteCue(cueId);
+    setSelectedCueId(null);
+  };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
     if (event.key === 'Escape') setSelectedCueId(null);
     if ((event.key === 'Delete' || event.key === 'Backspace') && selectedCueId && !readOnly) {
       event.preventDefault();
-      deleteCue(selectedCueId);
+      handleDelete(selectedCueId);
     }
   };
 
@@ -518,6 +515,7 @@ export default function CueTimeline({
             : 'Drag on a lane to draw a cue · drag to move · drag edges to resize · Shift to skip snapping · Test plays a cue alone'}
         </span>
       </div>
+      {isLoaded && <CueControlStatus />}
       <div className={style.body}>
         <div
           className={style.scroller}
@@ -639,6 +637,7 @@ export default function CueTimeline({
                 const isSelected = cueId === selectedCueId;
                 const isDragged = (drag?.target === 'cue' && drag.id === cueId) || !cues[cueId];
                 const entry = live.entries[cueId];
+                const isStandingBy = live.isActive && isCueStandingBy(cue, live.schedule[cueId], entry, live.now);
                 const hasPlayed = entry !== undefined && entry.status !== 'test';
                 return (
                   <div
@@ -652,6 +651,7 @@ export default function CueTimeline({
                       (entry?.status === 'done' || entry?.status === 'stopped') && style.done,
                       entry?.status === 'stopped' && style.stopped,
                       cueId === live.nextCueId && style.nextCue,
+                      isStandingBy && style.standingBy,
                     ])}
                     style={
                       {
@@ -688,6 +688,7 @@ export default function CueTimeline({
                         {!isRunMode ? 'Test' : hasPlayed ? 'Rearm' : 'GO'}
                       </button>
                     )}
+                    {isStandingBy && <span className={style.standbyLabel}>STAND BY</span>}
                     <span className={style.cueLabel}>{cue.label}</span>
                     {cue.nextEvent && (
                       <LuSkipForward
@@ -814,11 +815,11 @@ export default function CueTimeline({
             model={baseModel}
             eventLabels={eventLabels}
             eventOrder={baseModel.spans.map((span) => span.id)}
-            onChange={(next: RundownCues, selectId?: TimelineCueId) => {
-              void setCues(next);
-              if (selectId) setSelectedCueId(selectId);
+            onChange={(next) => {
+              void saveCue(next);
+              if (next.id !== selectedCue.id) setSelectedCueId(next.id);
             }}
-            onDelete={() => deleteCue(selectedCue.id)}
+            onDelete={() => handleDelete(selectedCue.id)}
             onClose={() => setSelectedCueId(null)}
           />
         )}

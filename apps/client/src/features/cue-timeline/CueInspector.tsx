@@ -1,4 +1,11 @@
-import type { EntryId, RundownCues, TimelineCue, TimelineCueId, TimelineCueStartTrigger } from 'ontime-types';
+import type {
+  EntryId,
+  RundownCues,
+  TimelineCue,
+  TimelineCueData,
+  TimelineCueId,
+  TimelineCueStartTrigger,
+} from 'ontime-types';
 import {
   anchorEndAt,
   anchorStartAt,
@@ -56,7 +63,8 @@ interface CueInspectorProps {
   model: TimelineModel;
   eventLabels: Record<EntryId, string>;
   eventOrder: EntryId[];
-  onChange: (cues: RundownCues, selectId?: TimelineCueId) => void;
+  /** saves the cue, or a new one linked to it */
+  onChange: (cue: TimelineCue) => void;
   onDelete: () => void;
   onClose: () => void;
 }
@@ -71,10 +79,11 @@ export default function CueInspector({
   onDelete,
   onClose,
 }: CueInspectorProps) {
+  const conflictCueId = useCueSelection((state) => state.conflictCueId);
   const times = model.resolved[cue.id];
   const options = { spans: model.spans, resolved: model.resolved };
 
-  const update = (patch: Partial<TimelineCue>) => onChange({ ...cues, [cue.id]: { ...cue, ...patch } });
+  const update = (patch: Partial<TimelineCue>) => onChange({ ...cue, ...patch });
 
   // cues this one can link to, without making a loop
   const linkCandidates = Object.values(cues)
@@ -139,7 +148,7 @@ export default function CueInspector({
 
   const setPredelay = (predelay: number) => {
     if (cue.start.trigger === 'event-go') {
-      if (predelay > 0) update({ start: { trigger: 'inside-event', eventId: cue.start.eventId, offset: predelay } });
+      if (predelay !== 0) update({ start: { trigger: 'inside-event', eventId: cue.start.eventId, offset: predelay } });
       return;
     }
     setStartOffset(predelay);
@@ -205,7 +214,7 @@ export default function CueInspector({
 
   const addLinked = (trigger: 'auto-follow' | 'auto-continue') => {
     const linked = makeLinkedCue(cue, trigger, model.resolved);
-    onChange({ ...cues, [linked.id]: linked }, linked.id);
+    onChange(linked);
   };
 
   const startReference = 'eventId' in cue.start ? cue.start.eventId : cue.start.cueId;
@@ -223,6 +232,12 @@ export default function CueInspector({
           <IoClose />
         </IconButton>
       </div>
+
+      {conflictCueId === cue.id && (
+        <div className={style.conflict} role='alert'>
+          Someone else changed this cue first. This is their version, make your change again if it still applies.
+        </div>
+      )}
 
       <label className={style.field}>
         Name
@@ -258,7 +273,7 @@ export default function CueInspector({
         />
         <label className={style.inlineField}>
           Predelay
-          <TimeField key={predelay} value={predelay} onSubmit={setPredelay} />
+          <TimeField key={predelay} value={predelay} onSubmit={setPredelay} allowNegative={!isCueStart} />
         </label>
         {times && (
           <label className={style.inlineField}>
@@ -293,6 +308,13 @@ export default function CueInspector({
             />
           </>
         )}
+      </div>
+
+      <div className={style.fieldGroup}>
+        <label className={style.inlineField}>
+          Stand by
+          <TimeField key={cue.standby} value={cue.standby} onSubmit={(standby) => update({ standby })} />
+        </label>
       </div>
 
       <div className={style.fieldGroup}>
@@ -386,6 +408,11 @@ export default function CueInspector({
         )}
       </div>
 
+      <div className={style.fieldGroup}>
+        <span className={style.groupTitle}>Data</span>
+        <CueDataFields data={cue.data} onSubmit={(data) => update({ data })} />
+      </div>
+
       <div className={style.inspectorActions}>
         <Button size='small' onClick={() => addLinked('auto-follow')}>
           <LuArrowRightFromLine /> Add auto-follow
@@ -444,21 +471,83 @@ function TextField({
   );
 }
 
+/** values which integrations keep on the cue, eg: a QLab cue number */
+function CueDataFields({ data, onSubmit }: { data: TimelineCueData; onSubmit: (data: TimelineCueData) => void }) {
+  const [newKey, setNewKey] = useState('');
+
+  const addKey = () => {
+    const key = newKey.trim();
+    if (!key || key in data) return;
+    setNewKey('');
+    onSubmit({ ...data, [key]: '' });
+  };
+
+  return (
+    <>
+      {Object.entries(data).map(([key, value]) => (
+        <div key={key} className={style.inlineField}>
+          {key}
+          <div className={style.dataRow}>
+            <TextField
+              key={String(value)}
+              value={String(value)}
+              onSubmit={(next) => onSubmit({ ...data, [key]: parseDataValue(next, value) })}
+            />
+            <IconButton
+              aria-label={`Remove ${key}`}
+              size='small'
+              variant='subtle-white'
+              onClick={() => onSubmit(Object.fromEntries(Object.entries(data).filter(([other]) => other !== key)))}
+            >
+              <IoClose />
+            </IconButton>
+          </div>
+        </div>
+      ))}
+      <div className={style.dataRow}>
+        <Input
+          aria-label='New data key'
+          placeholder='New key, eg: qlab'
+          value={newKey}
+          onChange={(event) => setNewKey(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') addKey();
+          }}
+        />
+        <Button size='small' onClick={addKey} disabled={!newKey.trim() || newKey.trim() in data}>
+          Add
+        </Button>
+      </div>
+    </>
+  );
+}
+
+/** keeps the type which an integration gave the value, while what was typed still fits it */
+function parseDataValue(input: string, previous: TimelineCueData[string]): TimelineCueData[string] {
+  if (typeof previous === 'number' && input.trim() !== '' && Number.isFinite(Number(input))) return Number(input);
+  if (typeof previous === 'boolean' && (input === 'true' || input === 'false')) return input === 'true';
+  return input;
+}
+
 function TimeField({
   value,
   onSubmit,
   format = millisToString,
   disabled,
+  allowNegative,
 }: {
   value: number;
   onSubmit: (value: number) => void;
   format?: (value: number) => string;
   disabled?: boolean;
+  /** a leading minus gives a time before the reference */
+  allowNegative?: boolean;
 }) {
   const [draft, setDraft] = useState(format(value));
   const submit = () => {
     if (draft === format(value)) return;
-    const parsed = parseUserTime(draft);
+    const time = parseUserTime(draft);
+    const parsed = allowNegative && draft.trim().startsWith('-') ? 0 - time : time;
     setDraft(millisToString(parsed));
     onSubmit(parsed);
   };

@@ -3,6 +3,7 @@ import { getNextCueInEvent, getTimelineEventSpans, resolveTimelineCues } from 'o
 import { useMemo } from 'react';
 
 import { useLoadedRundown } from '../../../common/hooks-query/useLoadedRundown';
+import { useCueControl } from '../../../common/hooks/useSocket';
 import { useCueLive } from '../../cue-timeline/useCueLive';
 
 export type GoTarget = {
@@ -16,10 +17,12 @@ export type GoTarget = {
 /**
  * What the Next button fires: the next cue of the running event, or the next event
  * Follows the server, which plays the cues of the running event before moving on
+ * While a controller runs the cues, Next asks it for the same
  */
 export function useGoTarget(selectedEventIndex: number | null): GoTarget | null {
   const { data: rundown } = useLoadedRundown();
   const live = useCueLive(rundown, true);
+  const ask = useCueControl().mode === 'external' ? 'Ask for ' : '';
 
   const playable = useMemo(
     () =>
@@ -39,7 +42,7 @@ export function useGoTarget(selectedEventIndex: number | null): GoTarget | null 
     if (cue) {
       const label = cue.label || 'Untitled cue';
       const then = cue.nextEvent ? ', then the next event follows' : '';
-      return { kind: 'cue', text: `Cue · ${label}`, description: `GO cue ${label}${then}` };
+      return { kind: 'cue', text: `${ask}Cue · ${label}`, description: `${ask}GO cue ${label}${then}` };
     }
   }
 
@@ -47,5 +50,5 @@ export function useGoTarget(selectedEventIndex: number | null): GoTarget | null 
   if (!next) return null;
   const address = next.cue || String((selectedEventIndex ?? -1) + 2);
   const title = next.title ? ` ${next.title}` : '';
-  return { kind: 'event', text: address, description: `Start event ${address}${title}` };
+  return { kind: 'event', text: `${ask}${address}`, description: `${ask}Start event ${address}${title}` };
 }

@@ -92,5 +92,7 @@ export const runtimeStorePlaceholder: Readonly<RuntimeStore> = {
     at: 0,
   },
   cuePlayback: { rundownId: null, cues: {} },
+  cueControl: { mode: 'ontime', controller: null, request: null },
+  timecode: null,
   ping: 1,
 };

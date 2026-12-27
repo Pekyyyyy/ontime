@@ -1,5 +1,6 @@
 import {
   CuePlayback,
+  CuePlaybackEntry,
   LogOrigin,
   Playback,
   Rundown,
@@ -20,6 +21,7 @@ import {
   getEventGoCues,
   getNextCue,
   getNextCueInEvent,
+  getNextFireTime,
   getTimelineEventSpans,
   isChainedCue,
   panicCuePlayback,
@@ -29,11 +31,13 @@ import {
 
 import { type CueAutomationData, triggerCueAutomations } from '../../api-data/automation/automation.service.js';
 import * as logger from '../../api-data/logs/logs.service.js';
+import { reportCueGo } from '../../api-data/report/report.service.js';
 import { getCurrentRundown, getProjectCustomFields } from '../../api-data/rundown/rundown.dao.js';
 import * as timeCore from '../../lib/time-core/timeCore.js';
 import { eventStore } from '../../stores/EventStore.js';
 import { getState } from '../../stores/runtimeState.js';
-import { runtimeService } from '../runtime-service/runtime.service.js';
+import { onLifecycle, runtimeService } from '../runtime-service/runtime.service.js';
+import { clearCueRequest, isExternalControl } from './cueControl.service.js';
 
 export type CueRuntimeInput = {
   /** now, along the timeline: time of day plus the day of the show */
@@ -44,6 +48,9 @@ export type CueRuntimeInput = {
   eventNowId: string | null;
 };
 
+/** what a client sends along with a GO */
+export type CueGoContext = Pick<CuePlaybackEntry, 'sender' | 'timecode'>;
+
 type CueServiceDeps = {
   getRundown: () => Pick<Rundown, 'id' | 'revision' | 'flatOrder' | 'entries' | 'cues'>;
   getRuntime: () => CueRuntimeInput;
@@ -51,8 +58,14 @@ type CueServiceDeps = {
   log: (message: string, cueLabel: string) => void;
   /** gives the next event its GO, for cues which move the show on */
   startNextEvent: () => void;
+  /** a controller runs the cues, nothing fires by itself */
+  isExternal?: () => boolean;
   /** a cue had its GO or a test, eg: to run its automations */
-  onCueFired?: (cueId: TimelineCueId, status: 'running' | 'test') => void;
+  onCueFired?: (cueId: TimelineCueId, status: 'running' | 'test', entry: CuePlaybackEntry) => void;
+  /** another event is running, or none */
+  onEventChange?: () => void;
+  /** asks for an update when the next cue is due, in milliseconds, null when none is waiting */
+  wake?: (delay: number | null) => void;
   /** a panic stopped the running cues */
   onPanic?: () => void;
 };
@@ -68,6 +81,7 @@ export class CueCommandError extends Error {}
  * - chained cues fire after, or with, the cue they follow
  * - manual cues wait for a GO, a cue which ran needs a rearm to run again
  * - tests run a cue without its chain and without marking it as played
+ * - while a controller runs the cues, only a GO fires them
  */
 export function createCueService({
   getRundown,
@@ -75,7 +89,10 @@ export function createCueService({
   emit,
   log,
   startNextEvent,
+  isExternal = () => false,
   onCueFired,
+  onEventChange,
+  wake,
   onPanic,
 }: CueServiceDeps) {
   let state: CuePlayback = { rundownId: null, cues: {} };
@@ -89,6 +106,9 @@ export function createCueService({
   let lastEventNowId: string | null = null;
   let lastPlayback: Playback | null = null;
   let pendingEventGo: PendingEventGo[] = [];
+  let wasExternal = false;
+  /** cues which were due while a controller ran the show do not fire when Ontime takes over */
+  let firesFrom = -Infinity;
 
   function getCues() {
     const rundown = getRundown();
@@ -127,17 +147,22 @@ export function createCueService({
     return changed ? { ...state, cues: entries } : state;
   }
 
-  function fire(cueId: TimelineCueId, status: 'running' | 'test', runtime: CueRuntimeInput) {
+  function fire(
+    cueId: TimelineCueId,
+    status: 'running' | 'test',
+    runtime: CueRuntimeInput,
+    context: CueGoContext = {},
+  ) {
     const { cues, schedule } = getSchedule(runtime);
     const cue = cues[cueId];
     if (!cue) return;
-    const entry = fireCueEntry(cueId, schedule, runtime.now, status);
+    const entry = { ...fireCueEntry(cueId, schedule, runtime.now, status), ...context };
     state = { ...state, cues: { ...state.cues, [cueId]: entry } };
     log(status === 'test' ? 'Cue test' : 'Cue GO', cue.label);
-    onCueFired?.(cueId, status);
+    onCueFired?.(cueId, status, entry);
 
-    // a test does not move the show on
-    if (status === 'running' && cue.nextEvent && runtime.eventNowId) {
+    // a test does not move the show on, and neither does a cue which a controller runs
+    if (status === 'running' && !isExternal() && cue.nextEvent && runtime.eventNowId) {
       const base = cue.nextEvent.trigger === 'auto-continue' ? entry.firedAt : entry.endsAt;
       pendingEventGo.push({ cueId, at: base + cue.nextEvent.offset, eventId: runtime.eventNowId });
     }
@@ -148,17 +173,26 @@ export function createCueService({
    */
   function update() {
     const runtime = getRuntime();
+    const previousRundownId = state.rundownId;
     state = reconcile();
+    if (state.rundownId !== previousRundownId) firesFrom = -Infinity;
+
+    const external = isExternal();
+    if (external) pendingEventGo = [];
+    else if (wasExternal) firesFrom = runtime.now;
+    wasExternal = external;
 
     // a stopped show starts over with every cue armed
     if (runtime.playback === Playback.Stop && lastPlayback !== null && lastPlayback !== Playback.Stop) {
       state = { ...state, cues: {} };
       pendingEventGo = [];
+      firesFrom = -Infinity;
     }
 
     const isRunning = runtime.playback === Playback.Play || runtime.playback === Playback.Roll;
     // the GO of an event fires its automatic cues, whatever the clock says
     if (
+      !external &&
       isRunning &&
       runtime.eventNowId &&
       (runtime.eventNowId !== lastEventNowId || lastPlayback !== runtime.playback)
@@ -170,11 +204,16 @@ export function createCueService({
 
     // a cue which fires can make its chain due, so we look again, a chain cannot be longer than the cues
     // chains follow a GO at any time, cues on the clock only fire while the show runs
-    for (let i = 0; i <= Object.keys(getCues().cues).length; i++) {
+    let nextFireTime: number | null = null;
+    for (let i = 0; !external && i <= Object.keys(getCues().cues).length; i++) {
       const { cues, schedule } = getSchedule(runtime);
-      const due = getDueCues(cues, schedule, state.cues, runtime.now).filter(
-        (cueId) => isRunning || isChainedCue(cues[cueId]),
-      );
+      const candidates: RundownCues = {};
+      for (const cueId in cues) {
+        const canFire = isRunning || isChainedCue(cues[cueId]);
+        if (canFire && schedule[cueId]?.start >= firesFrom) candidates[cueId] = cues[cueId];
+      }
+      const due = getDueCues(candidates, schedule, state.cues, runtime.now);
+      nextFireTime = getNextFireTime(candidates, schedule, state.cues, runtime.now);
       if (due.length === 0) break;
       for (const cueId of due) fire(cueId, 'running', runtime);
     }
@@ -182,10 +221,16 @@ export function createCueService({
     const settled = settleCuePlayback(state.cues, runtime.now);
     if (settled !== state.cues) state = { ...state, cues: settled };
 
+    const hasEventChanged = lastEventNowId !== runtime.eventNowId;
     lastEventNowId = runtime.eventNowId;
     lastPlayback = runtime.playback;
     flush();
+    if (hasEventChanged) onEventChange?.();
     moveShowOn(runtime);
+
+    const nextTimes = pendingEventGo.map((pending) => pending.at);
+    if (nextFireTime !== null) nextTimes.push(nextFireTime);
+    wake?.(nextTimes.length > 0 ? Math.max(0, Math.min(...nextTimes) - runtime.now) : null);
   }
 
   /**
@@ -205,40 +250,54 @@ export function createCueService({
     startNextEvent();
   }
 
-  function go(cueId: TimelineCueId) {
+  /** @throws if the cue cannot have a GO */
+  function assertArmed(cueId: TimelineCueId) {
     state = reconcile();
-    const { cues } = getCues();
-    if (!cues[cueId]) throw new CueCommandError(`Cue ${cueId} not found`);
+    if (!Object.hasOwn(getCues().cues, cueId)) throw new CueCommandError(`Cue ${cueId} not found`);
     const entry = state.cues[cueId];
     if (entry && entry.status !== 'test') throw new CueCommandError('Cue already played, rearm it first');
-    fire(cueId, 'running', getRuntime());
+  }
+
+  function go(cueId: TimelineCueId, context?: CueGoContext) {
+    assertArmed(cueId);
+    fire(cueId, 'running', getRuntime(), context);
     // its chain may be due already
     update();
   }
 
-  function goNext() {
+  /** @throws if no cue is waiting */
+  function findNext(): TimelineCueId {
     state = reconcile();
     const runtime = getRuntime();
     const { cues, schedule } = getSchedule(runtime);
     const cueId = getNextCue(cues, schedule, state.cues, runtime.now);
     if (!cueId) throw new CueCommandError('No cue waiting');
-    go(cueId);
+    return cueId;
+  }
+
+  function goNext(context?: CueGoContext) {
+    go(findNext(), context);
   }
 
   /**
-   * The operator's Next: plays the next cue of the running event
-   * @returns false when every cue of the event had its GO, and the show should move to the next event
+   * The cue which the operator's Next plays
+   * @returns null when every cue of the running event had its GO, and the show should move to the next event
    */
-  function goNextInEvent(): boolean {
+  function findNextInEvent(): TimelineCueId | null {
     state = reconcile();
     const runtime = getRuntime();
-    if (!runtime.eventNowId) return false;
+    if (!runtime.eventNowId) return null;
     const { cues, spans, resolved } = getCues();
     const span = spans.find((candidate) => candidate.id === runtime.eventNowId);
-    if (!span) return false;
-    const cueId = getNextCueInEvent(cues, resolved, span, state.cues);
+    if (!span) return null;
+    return getNextCueInEvent(cues, resolved, span, state.cues);
+  }
+
+  /** @returns false when the show should move to the next event */
+  function goNextInEvent(context?: CueGoContext): boolean {
+    const cueId = findNextInEvent();
     if (!cueId) return false;
-    go(cueId);
+    go(cueId, context);
     return true;
   }
 
@@ -283,6 +342,9 @@ export function createCueService({
     go,
     goNext,
     goNextInEvent,
+    findNext,
+    findNextInEvent,
+    assertArmed,
     test,
     rearm,
     rearmAll,
@@ -310,25 +372,62 @@ export const cueService = createCueService({
   emit: (playback) => eventStore.set('cuePlayback', playback),
   log: (message, cueLabel) => logger.info(LogOrigin.Playback, message, { cue: cueLabel }),
   startNextEvent: () => runtimeService.startNext(),
-  onCueFired: (cueId, status) => {
-    const data = getCueAutomationData(cueId, status);
+  isExternal: isExternalControl,
+  onCueFired: (cueId, status, entry) => {
+    if (status === 'running') {
+      recordCueGo(cueId, entry);
+      clearCueRequest();
+    }
+    const data = getCueAutomationData(cueId, status, entry);
     if (data) triggerCueAutomations(TimerLifeCycle.onCueGo, data);
   },
   onPanic: () => triggerCueAutomations(TimerLifeCycle.onCuePanic),
+  onEventChange: clearCueRequest,
+  wake: scheduleUpdate,
 });
+
+function recordCueGo(cueId: TimelineCueId, entry: CuePlaybackEntry) {
+  const rundown = getCurrentRundown();
+  const cue = rundown.cues?.[cueId];
+  if (!cue) return;
+  const times = resolveTimelineCues(rundown.cues ?? {}, getTimelineEventSpans(rundown))[cueId];
+  const [scheduledDay, scheduledStart] = times ? splitDay(times.start) : [null, null];
+  const [startedAtDay, startedAt] = splitDay(entry.firedAt);
+  reportCueGo({
+    cueId,
+    label: cue.label,
+    track: cue.track,
+    scheduledStart,
+    scheduledDay,
+    startedAt,
+    startedAtDay,
+    timecode: entry.timecode ?? null,
+    sender: entry.sender ?? null,
+  });
+}
+
+/** splits a time of the timeline in the day of the show and a time of day */
+function splitDay(time: number): [day: number, timeOfDay: number] {
+  const day = Math.floor(time / dayInMs);
+  return [day, time - day * dayInMs];
+}
 
 /**
  * What an automation can read about a cue: its own fields and the event it plays in
  */
-function getCueAutomationData(cueId: TimelineCueId, status: 'running' | 'test'): CueAutomationData | null {
+function getCueAutomationData(
+  cueId: TimelineCueId,
+  status: 'running' | 'test',
+  entry: CuePlaybackEntry,
+): CueAutomationData | null {
   const rundown = getCurrentRundown();
   const cue = rundown.cues?.[cueId];
   if (!cue) return null;
   const spans = getTimelineEventSpans(rundown);
   const times = resolveTimelineCues(rundown.cues ?? {}, spans)[cueId];
   const span = times ? getEventAtTime(spans, times.start) : null;
-  const entry = span ? rundown.entries[span.id] : undefined;
-  const event = entry && isOntimeEvent(entry) ? entry : null;
+  const spanEntry = span ? rundown.entries[span.id] : undefined;
+  const event = spanEntry && isOntimeEvent(spanEntry) ? spanEntry : null;
   return {
     id: cue.id,
     label: cue.label,
@@ -336,24 +435,51 @@ function getCueAutomationData(cueId: TimelineCueId, status: 'running' | 'test'):
     track: cue.track,
     trackLabel: getProjectCustomFields()[cue.track]?.label ?? cue.track,
     status: status === 'test' ? 'test' : 'go',
+    data: { ...cue.data },
+    sender: entry.sender ?? '',
+    timecode: entry.timecode?.value ?? '',
     event: event ? { id: event.id, cue: event.cue, title: event.title, custom: { ...event.custom } } : null,
   };
 }
 
+/** how often the cues follow the clock and the show, cues close to their time have an update of their own */
+const updateInterval = 100;
 let interval: NodeJS.Timeout | null = null;
+let wakeTimeout: NodeJS.Timeout | null = null;
+let stopListening: (() => void) | null = null;
+
+function updateCues() {
+  try {
+    cueService.update();
+  } catch (error) {
+    logger.error(LogOrigin.Playback, 'Cue update failed', { error: String(error) });
+  }
+}
 
 /**
- * Starts following the clock, often enough for cues to fire close to their time
+ * Updates the cues at the exact time of the next one
+ * The delay of the show and the clock can change, so only a cue due before the updates which follow is scheduled
+ */
+function scheduleUpdate(delay: number | null) {
+  if (wakeTimeout) clearTimeout(wakeTimeout);
+  wakeTimeout = null;
+  if (delay === null || delay > 2 * updateInterval) return;
+  wakeTimeout = setTimeout(updateCues, delay);
+  wakeTimeout.unref?.();
+}
+
+/**
+ * Starts following the clock and the playback of the show
  */
 export function initCueService() {
   if (interval) clearInterval(interval);
+  stopListening?.();
   cueService.update();
-  interval = setInterval(() => {
-    try {
-      cueService.update();
-    } catch (error) {
-      logger.error(LogOrigin.Playback, 'Cue update failed', { error: String(error) });
-    }
-  }, 100);
+  interval = setInterval(updateCues, updateInterval);
   interval.unref?.();
+  stopListening = onLifecycle((cycle) => {
+    // starting an armed event answers a request, the event does not change
+    if (cycle === TimerLifeCycle.onStart) clearCueRequest();
+    updateCues();
+  });
 }

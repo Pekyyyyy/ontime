@@ -185,6 +185,7 @@ describe('v3 to v4', () => {
       timeFormat: '24',
       language: 'en',
       auxTimerNames: ['', '', ''],
+      cueControl: 'ontime',
     };
     const newSettings = v3.migrateSettings(oldDb);
     expect(newSettings).toEqual(expectSettings);

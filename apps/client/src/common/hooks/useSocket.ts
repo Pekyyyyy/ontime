@@ -1,4 +1,12 @@
-import { OffsetMode, RuntimeStore, SimpleDirection, SimplePlayback, TimerMessage, TimerType } from 'ontime-types';
+import {
+  CueControlMode,
+  OffsetMode,
+  RuntimeStore,
+  SimpleDirection,
+  SimplePlayback,
+  TimerMessage,
+  TimerType,
+} from 'ontime-types';
 
 import { useRuntimeStore } from '../stores/runtime';
 import { sendSocket } from '../utils/socket';
@@ -308,6 +316,10 @@ export const useStudioTimersSocket = createSelector((state: RuntimeStore) => ({
 
 export const useCuePlayback = createSelector((state: RuntimeStore) => state.cuePlayback);
 
+export const useCueControl = createSelector((state: RuntimeStore) => state.cueControl);
+
+export const useTimecode = createSelector((state: RuntimeStore) => state.timecode?.value ?? null);
+
 /** What the cue timeline needs to place the show on the plan */
 export const useCueRuntimeData = createSelector((state: RuntimeStore) => ({
   // cues sit on the planned times of day, so they follow how far the show is from the plan, whatever the offset mode shows
@@ -325,4 +337,5 @@ export const setCuePlayback = {
   next: () => sendSocket('cue', 'next'),
   rearmAll: () => sendSocket('cue', 'rearm-all'),
   panic: () => sendSocket('cue', 'panic'),
+  control: (mode: CueControlMode) => sendSocket('cue', { control: mode }),
 };

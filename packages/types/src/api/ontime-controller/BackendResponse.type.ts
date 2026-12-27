@@ -20,6 +20,8 @@ export interface SessionStats {
   playback: Playback;
   timezone: string;
   version: string;
+  /** what this server supports beyond a stock Ontime, for integrations to check */
+  features: string[];
   nodeId: string;
   projectId: string;
 }
@@ -27,6 +29,8 @@ export interface SessionStats {
 export interface GetInfo {
   networkInterfaces: NetworkInterface[];
   version: string;
+  /** what this server supports beyond a stock Ontime, for integrations to check */
+  features: string[];
   serverPort: number;
   publicDir: string;
 }
@@ -56,5 +60,8 @@ export type ProjectLogoResponse = {
 };
 
 export type ErrorResponse = MessageResponse;
+
+/** An edit was refused because the resource has changed, current is what it looks like now */
+export type ConflictResponse<T = unknown> = ErrorResponse & { current: T };
 
 export type AuthenticationStatus = 'authenticated' | 'not_authenticated' | 'pending';

@@ -1,4 +1,6 @@
-import { ConflictError, InvalidInputError, NotFoundError } from '../../middleware/errors.js';
+import type { OntimeEntry, TimelineCue } from 'ontime-types';
+
+import { ConflictError, InvalidInputError, NotFoundError, StaleEditError } from '../../middleware/errors.js';
 
 export class CustomFieldExistsError extends ConflictError {
   constructor(label: string) {
@@ -59,5 +61,35 @@ export class InvalidEntryOperationError extends InvalidInputError {
 export class InvalidCustomFieldLabelError extends InvalidInputError {
   constructor() {
     super('Unable to convert label to a valid key');
+  }
+}
+
+export class StaleEntryError extends StaleEditError {
+  constructor(current: Readonly<OntimeEntry>) {
+    super(`Entry with ID ${current.id} has changed since it was read`, current);
+  }
+}
+
+export class StaleTimelineCueError extends StaleEditError {
+  constructor(current: Readonly<TimelineCue>) {
+    super(`Cue with ID ${current.id} has changed since it was read`, current);
+  }
+}
+
+export class TimelineCueExistsError extends StaleEditError {
+  constructor(current: Readonly<TimelineCue>) {
+    super(`Cue with ID ${current.id} already exists`, current);
+  }
+}
+
+export class TimelineCueNotFoundError extends NotFoundError {
+  constructor(id: string) {
+    super(`Cue with ID ${id} not found`);
+  }
+}
+
+export class InvalidTimelineCueError extends InvalidInputError {
+  constructor(message: string) {
+    super(message);
   }
 }

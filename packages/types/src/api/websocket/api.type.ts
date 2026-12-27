@@ -2,6 +2,7 @@ import type { DeepPartial } from 'ts-essentials';
 
 import type { OntimeEvent } from '../../definitions/core/OntimeEntry.js';
 import type { SimpleDirection, SimplePlayback } from '../../definitions/runtime/AuxTimer.type.js';
+import type { CueControlMode } from '../../definitions/runtime/CuePlayback.type.js';
 import type { MessageState } from '../../definitions/runtime/MessageControl.type.js';
 import type { OffsetMode } from '../../definitions/runtime/Offset.type.js';
 import type { RuntimeStore } from '../../definitions/runtime/RuntimeStore.type.js';
@@ -82,7 +83,8 @@ export type StartAction = {
 };
 export type StartResponse = {
   tag: 'start';
-  payload: 'success';
+  /** requested: a controller runs the cues and was asked for the GO */
+  payload: 'success' | 'requested';
 };
 
 export type PauseAction = {
@@ -178,11 +180,44 @@ export type OffsetmodeResponse = {
 
 export type CueAction = {
   tag: 'cue';
-  payload: 'next' | 'rearm-all' | 'panic' | { go: string } | { rearm: string } | { test: string };
+  payload:
+    | 'next'
+    | 'rearm-all'
+    | 'panic'
+    | ({ go: string } & Partial<TimecodePayload>)
+    | { rearm: string }
+    | { test: string }
+    // who runs the cues
+    | { control: CueControlMode }
+    // the sender runs the cues in external control
+    | { controller: 'attach' | 'detach' };
 };
 export type CueResponse = {
   tag: 'cue';
+  /** requested: a controller runs the cues and was asked for the GO */
+  payload: 'success' | 'requested';
+};
+
+type TimecodePayload = { timecode: string; rate?: number; frame?: 1 | 2 };
+/** The running timecode of a controller, 'stop' once it no longer runs */
+export type TimecodeAction = {
+  tag: 'timecode';
+  payload: string | TimecodePayload | 'stop';
+};
+export type TimecodeResponse = {
+  tag: 'timecode';
   payload: 'success';
+};
+
+/**
+ * Any action can carry a request id, its answer has the same one
+ * Without an id, an action which fails has no answer
+ */
+export type ApiRequestId = string | number;
+export type ApiErrorResponse = {
+  tag: string;
+  id: ApiRequestId;
+  error: string;
 };
 
 export type ApiAction =
@@ -201,7 +236,8 @@ export type ApiAction =
   | ClientAction
   | OffsetmodeAction
   | TeleprompterAction
-  | CueAction;
+  | CueAction
+  | TimecodeAction;
 
 export type ApiResponse =
   | VersionResponse
@@ -219,6 +255,7 @@ export type ApiResponse =
   | ClientResponse
   | OffsetmodeResponse
   | TeleprompterResponse
-  | CueResponse;
+  | CueResponse
+  | TimecodeResponse;
 
 export type ApiActionTag = ApiAction['tag'];

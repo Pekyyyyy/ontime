@@ -5,7 +5,10 @@ import { CueRuntimeInput, createCueService } from '../cue.service.js';
 
 vi.mock('../../../api-data/logs/logs.service.js');
 vi.mock('../../../stores/EventStore.js', () => ({ eventStore: { set: vi.fn() } }));
-vi.mock('../../runtime-service/runtime.service.js', () => ({ runtimeService: { startNext: vi.fn() } }));
+vi.mock('../../runtime-service/runtime.service.js', () => ({
+  runtimeService: { startNext: vi.fn() },
+  onLifecycle: vi.fn(),
+}));
 
 function makeCue(patch: Partial<TimelineCue> & Pick<TimelineCue, 'id'>): TimelineCue {
   return {
@@ -17,6 +20,9 @@ function makeCue(patch: Partial<TimelineCue> & Pick<TimelineCue, 'id'>): Timelin
     end: { trigger: 'duration', duration: 1000 },
     goMode: 'auto',
     followsDelay: true,
+    standby: 0,
+    data: {},
+    revision: 0,
     ...patch,
   };
 }
@@ -34,14 +40,18 @@ function setup(cues: RundownCues, initial: Partial<CueRuntimeInput> = {}) {
   const runtime: CueRuntimeInput = { now: 0, delay: 0, playback: Playback.Stop, eventNowId: null, ...initial };
   const emitted: CuePlayback[] = [];
   const startNextEvent = vi.fn();
+  const wake = vi.fn<(delay: number | null) => void>();
+  const control = { isExternal: false };
   const service = createCueService({
     getRundown: () => rundown,
     getRuntime: () => runtime,
     emit: (playback) => emitted.push(playback),
     log: () => {},
     startNextEvent,
+    isExternal: () => control.isExternal,
+    wake,
   });
-  return { service, runtime, emitted, startNextEvent };
+  return { service, runtime, emitted, startNextEvent, wake, control };
 }
 
 describe('cue service', () => {
@@ -192,5 +202,70 @@ describe('cue service', () => {
     runtime.now = 12_000;
     service.update();
     expect(startNextEvent).not.toHaveBeenCalled();
+  });
+
+  it('asks to be woken when the next cue is due', () => {
+    const { service, runtime, wake } = setup({
+      one: makeCue({ id: 'one', start: { trigger: 'inside-event', eventId: 'a', offset: 1000 } }),
+      follow: makeCue({ id: 'follow', start: { trigger: 'auto-follow', cueId: 'one', offset: 30 } }),
+      manual: makeCue({
+        id: 'manual',
+        goMode: 'manual',
+        start: { trigger: 'inside-event', eventId: 'a', offset: 500 },
+      }),
+    });
+    Object.assign(runtime, { now: 10_000, playback: Playback.Play, eventNowId: 'a' });
+    service.update();
+    expect(wake).toHaveBeenLastCalledWith(1000);
+    runtime.now = 11_000;
+    service.update();
+    expect(wake).toHaveBeenLastCalledWith(1030);
+    runtime.now = 12_030;
+    service.update();
+    expect(wake).toHaveBeenLastCalledWith(null);
+  });
+
+  it('fires nothing by itself while a controller runs the cues', () => {
+    const { service, runtime, startNextEvent, control } = setup({
+      withEvent: makeCue({ id: 'withEvent', nextEvent: { trigger: 'auto-continue', offset: 0 } }),
+      onClock: makeCue({ id: 'onClock', start: { trigger: 'inside-event', eventId: 'a', offset: 1000 } }),
+      chained: makeCue({ id: 'chained', start: { trigger: 'auto-continue', cueId: 'withEvent', offset: 0 } }),
+    });
+    control.isExternal = true;
+    Object.assign(runtime, { now: 10_000, playback: Playback.Play, eventNowId: 'a' });
+    service.update();
+    runtime.now = 11_000;
+    service.update();
+    expect(service.getState().cues).toEqual({});
+
+    const timecode = { value: '10:15:03:12', rate: 50, frame: 2 as const };
+    service.go('withEvent', { sender: 'Lens Lab', timecode });
+    runtime.now = 11_500;
+    service.update();
+    expect(service.getState().cues).toEqual({
+      withEvent: { status: 'running', firedAt: 11_000, endsAt: 12_000, sender: 'Lens Lab', timecode },
+    });
+    expect(startNextEvent).not.toHaveBeenCalled();
+  });
+
+  it('does not catch up with cues which were due before it took control back', () => {
+    const { service, runtime, control } = setup({
+      withEvent: makeCue({ id: 'withEvent' }),
+      missed: makeCue({ id: 'missed', start: { trigger: 'inside-event', eventId: 'a', offset: 1000 } }),
+      missedChain: makeCue({ id: 'missedChain', start: { trigger: 'auto-follow', cueId: 'withEvent', offset: 0 } }),
+      upcoming: makeCue({ id: 'upcoming', start: { trigger: 'inside-event', eventId: 'a', offset: 3000 } }),
+    });
+    control.isExternal = true;
+    Object.assign(runtime, { now: 10_000, playback: Playback.Play, eventNowId: 'a' });
+    service.update();
+    service.go('withEvent');
+
+    runtime.now = 12_000;
+    control.isExternal = false;
+    service.update();
+    expect(Object.keys(service.getState().cues)).toEqual(['withEvent']);
+    runtime.now = 13_000;
+    service.update();
+    expect(Object.keys(service.getState().cues)).toEqual(['withEvent', 'upcoming']);
   });
 });

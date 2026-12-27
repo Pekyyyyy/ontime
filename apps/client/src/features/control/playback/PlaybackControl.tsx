@@ -5,6 +5,7 @@ import IconButton from '../../../common/components/buttons/IconButton';
 import Tooltip from '../../../common/components/tooltip/Tooltip';
 import { useAuxTimersActive, usePlaybackControl } from '../../../common/hooks/useSocket';
 import useAppSettingsNavigation from '../../app-settings/useAppSettingsNavigation';
+import CueControlStatus from '../../cue-timeline/CueControlStatus';
 import AddTime from './add-time/AddTime';
 import { AuxTimer } from './aux-timer/AuxTimer';
 import PlaybackButtons from './playback-buttons/PlaybackButtons';
@@ -23,6 +24,7 @@ export default function PlaybackControl() {
       <PlaybackTimer>
         <AddTime playback={data.playback} />
       </PlaybackTimer>
+      <CueControlStatus className={style.cueControl} />
       <PlaybackButtons
         playback={data.playback}
         numEvents={data.numEvents}

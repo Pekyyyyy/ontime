@@ -1,3 +1,4 @@
+import { deepEqual } from 'fast-equals';
 import {
   CustomFields,
   EntryCustomFields,
@@ -13,8 +14,10 @@ import {
   ProjectRundown,
   ProjectRundowns,
   Rundown,
+  RundownCues,
   RundownEntries,
   SupportedEntry,
+  TimelineCue,
   TimeStrategy,
   isOntimeDelay,
   isOntimeEvent,
@@ -35,6 +38,7 @@ import {
   validateEndAction,
   validateTimerType,
   validateTimes,
+  wouldCreateCycle,
 } from 'ontime-utils';
 
 import { InvalidEntryOperationError } from './rundown.errors.js';
@@ -690,4 +694,51 @@ export function eventDurationMatchGroupTarget({
   const durationDiff = targetDuration - groupDuration;
   const newDuration = eventDuration + durationDiff;
   return newDuration < 0 || newDuration > maxDuration ? null : newDuration;
+}
+
+/**
+ * Gives the cues which changed the revision of the rundown which changed them
+ * The revision of a rundown never goes back, so a cue which is deleted and made again does not repeat one
+ */
+export function stampCueRevisions(
+  cues: Readonly<RundownCues> | undefined,
+  previous: Readonly<RundownCues> | undefined,
+  rundownRevision: number,
+): RundownCues | undefined {
+  if (!cues) return undefined;
+  const stamped: RundownCues = {};
+  for (const [cueId, cue] of Object.entries(cues)) {
+    const before = previous && Object.hasOwn(previous, cueId) ? previous[cueId] : undefined;
+    const isUnchanged = before !== undefined && deepEqual({ ...cue, revision: before.revision }, before);
+    stamped[cueId] = { ...cue, revision: isUnchanged ? before.revision : rundownRevision };
+  }
+  return stamped;
+}
+
+/**
+ * Explains why a cue cannot be saved, instead of dropping or moving it
+ * @returns null when the lane, the events and the cues it names exist
+ */
+export function getCueReferenceError(
+  cue: TimelineCue,
+  cues: Readonly<RundownCues>,
+  rundown: Pick<Rundown, 'entries'>,
+  customFields: Readonly<CustomFields>,
+): string | null {
+  if (!Object.hasOwn(customFields, cue.track)) return `Cue lane ${cue.track} is not a custom field of the project`;
+
+  const eventIds = [cue.start, cue.end, cue.nextEvent].flatMap((anchor) =>
+    anchor && 'eventId' in anchor && anchor.eventId ? [anchor.eventId] : [],
+  );
+  for (const eventId of eventIds) {
+    if (!Object.hasOwn(rundown.entries, eventId) || !isOntimeEvent(rundown.entries[eventId])) {
+      return `Event with ID ${eventId} not found`;
+    }
+  }
+
+  if ('cueId' in cue.start) {
+    if (!Object.hasOwn(cues, cue.start.cueId)) return `Cue with ID ${cue.start.cueId} not found`;
+    if (wouldCreateCycle(cues, cue.id, cue.start.cueId)) return 'A cue cannot start from itself';
+  }
+  return null;
 }

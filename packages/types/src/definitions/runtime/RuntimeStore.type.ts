@@ -1,6 +1,6 @@
 import type { OntimeEvent, OntimeGroup } from '../core/OntimeEntry.js';
 import type { SimpleTimerState } from './AuxTimer.type.js';
-import type { CuePlayback } from './CuePlayback.type.js';
+import type { CueControl, CuePlayback, Timecode } from './CuePlayback.type.js';
 import type { MessageState } from './MessageControl.type.js';
 import type { Offset } from './Offset.type.js';
 import type { RundownState } from './RundownState.type.js';
@@ -39,6 +39,10 @@ export type RuntimeStore = {
 
   // live state of the timeline cues
   cuePlayback: CuePlayback;
+  // who runs the timeline cues
+  cueControl: CueControl;
+  // running timecode, as sent by an external controller
+  timecode: Timecode | null;
 
   // utils
   ping: number;

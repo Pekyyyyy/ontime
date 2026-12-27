@@ -4,6 +4,7 @@ import {
   type FilterRule,
   LogOrigin,
   RuntimeStore,
+  TimelineCueData,
   TimerLifeCycle,
   isHTTPOutput,
   isOSCOutput,
@@ -39,6 +40,12 @@ export type CueAutomationData = {
   trackLabel: string;
   /** go for a GO in the show, test for a test */
   status: 'go' | 'test';
+  /** the values which integrations keep on the cue, eg: {{cue.data.qlab}} */
+  data: TimelineCueData;
+  /** who sent the GO, empty when Ontime fired the cue by itself */
+  sender: string;
+  /** HH:MM:SS:FF as sent with the GO, empty without one */
+  timecode: string;
   /** the event the cue plays in, with its custom fields */
   event: { id: string; cue: string; title: string; custom: Record<string, string> } | null;
 };

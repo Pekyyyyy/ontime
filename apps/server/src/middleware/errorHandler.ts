@@ -1,9 +1,9 @@
 import type { NextFunction, Request, Response } from 'express';
-import { LogOrigin, type ErrorResponse } from 'ontime-types';
+import { LogOrigin, type ConflictResponse, type ErrorResponse } from 'ontime-types';
 import { getErrorMessage } from 'ontime-utils';
 
 import * as logger from '../api-data/logs/logs.service.js';
-import { ConflictError, InvalidInputError, NotFoundError } from './errors.js';
+import { ConflictError, InvalidInputError, NotFoundError, StaleEditError } from './errors.js';
 
 function getStatusCode(error: unknown): number {
   if (error instanceof NotFoundError) return 404;
@@ -16,7 +16,12 @@ function getStatusCode(error: unknown): number {
  * Answers errors thrown by route handlers
  * Express identifies error middleware by its four parameters
  */
-export function errorHandler(error: unknown, _req: Request, res: Response<ErrorResponse>, next: NextFunction) {
+export function errorHandler(
+  error: unknown,
+  _req: Request,
+  res: Response<ErrorResponse | ConflictResponse>,
+  next: NextFunction,
+) {
   // the response has started, only express can close it
   if (res.headersSent) {
     next(error);
@@ -27,6 +32,11 @@ export function errorHandler(error: unknown, _req: Request, res: Response<ErrorR
   if (status === 500) {
     logger.error(LogOrigin.Api, 'Data request failed', { status, error: getErrorMessage(error) });
     res.status(status).send({ message: 'Internal server error' });
+    return;
+  }
+
+  if (error instanceof StaleEditError) {
+    res.status(status).send({ message: getErrorMessage(error), current: error.current });
     return;
   }
 

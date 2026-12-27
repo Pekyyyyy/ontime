@@ -4,6 +4,7 @@ import { resolveTimelineCues } from 'ontime-utils';
 import {
   dragCue,
   dragEvent,
+  getCuePatch,
   makeCueAt,
   makeCueBetween,
   makeTimelineModelFromSpans,
@@ -33,6 +34,9 @@ function makeCue(patch: Partial<TimelineCue> & Pick<TimelineCue, 'id'>): Timelin
     end: { trigger: 'duration', duration: 60_000 },
     goMode: 'auto',
     followsDelay: true,
+    standby: 0,
+    data: {},
+    revision: 0,
     ...patch,
   };
 }
@@ -168,5 +172,18 @@ describe('makeCueBetween()', () => {
 
   it('ignores a click without a drag', () => {
     expect(makeCueBetween('camera', 700_000, 700_200, spans, 0)).toBeNull();
+  });
+});
+
+describe('getCuePatch()', () => {
+  const cue = makeCue({ id: 'a', data: { camera: '41', qlab: 7 } });
+
+  it('holds only the fields which changed', () => {
+    expect(getCuePatch(cue, { ...cue, start: { ...cue.start }, revision: 9 })).toEqual({});
+    expect(getCuePatch(cue, { ...cue, label: 'new', nextEvent: null })).toEqual({ label: 'new', nextEvent: null });
+  });
+
+  it('removes data with null', () => {
+    expect(getCuePatch(cue, { ...cue, data: { camera: '42' } })).toEqual({ data: { camera: '42', qlab: null } });
   });
 });

@@ -7,4 +7,5 @@ export const ontimePlaceholderSettings: Settings = {
   timeFormat: '24',
   language: 'en',
   auxTimerNames: ['', '', ''],
+  cueControl: 'ontime',
 };

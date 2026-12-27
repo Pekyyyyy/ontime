@@ -22,5 +22,6 @@ export function parseSettings(data: Partial<DatabaseModel>): Settings {
     timeFormat: data.settings.timeFormat ?? defaultSettings.timeFormat,
     language: data.settings.language ?? defaultSettings.language,
     auxTimerNames: sanitiseAuxTimerNames(data.settings.auxTimerNames),
+    cueControl: data.settings.cueControl === 'external' ? 'external' : 'ontime',
   };
 }

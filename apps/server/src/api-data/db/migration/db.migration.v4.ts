@@ -33,6 +33,7 @@ export function migrateServerPort(jsonData: Partial<DatabaseModel>): {
     timeFormat,
     language,
     auxTimerNames,
+    cueControl: settings?.cueControl ?? 'ontime',
     app: 'ontime',
   } as Settings;
   return { db, serverPort: settings?.serverPort };

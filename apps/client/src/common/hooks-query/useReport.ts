@@ -7,6 +7,7 @@ import { fetchReport } from '../api/report';
 
 const emptyReport: ReportData = {
   eventReports: {},
+  cueReports: {},
   rundown: null,
   show: {
     plannedStart: null,

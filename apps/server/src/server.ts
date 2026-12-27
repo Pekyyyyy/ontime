@@ -35,6 +35,7 @@ import { ONTIME_VERSION } from './ONTIME_VERSION.js';
 import { endSession, getShowWelcomeDialog, startSession } from './services/app-state-service/appState.service.js';
 import { auxTimerService } from './services/aux-timer-service/auxTimer.service.js';
 import { initCueService } from './services/cue-service/cue.service.js';
+import { initCueControl, shutdownCueControl } from './services/cue-service/cueControl.service.js';
 import * as messageService from './services/message-service/message.service.js';
 import { initialiseProject } from './services/project-service/project.service.js';
 import { restoreService } from './services/restore-service/restore.service.js';
@@ -270,6 +271,8 @@ export const startServer = async (): Promise<{ message: string; serverPort: numb
     teleprompter: getTeleprompterState(),
     teleprompterSync: getTeleprompterSync(),
     cuePlayback: { rundownId: null, cues: {} },
+    cueControl: { ...runtimeStorePlaceholder.cueControl },
+    timecode: null,
     ping: 1,
   });
 
@@ -282,6 +285,7 @@ export const startServer = async (): Promise<{ message: string; serverPort: numb
   // apply the restore point if it exists
   runtimeService.init(restored?.runtime ?? null);
   initTeleprompter();
+  initCueControl();
   initCueService();
 
   if (restored?.auxTimers) {
@@ -351,6 +355,7 @@ export async function stopServices(exitCode: number): Promise<void> {
   runtimeService.shutdown();
   auxTimerService.dispose();
   shutdownTeleprompter();
+  shutdownCueControl();
 
   // only a crash leaves the session open, recorded first so a failed cleanup cannot turn a stop into a crash
   if (exitCode === 0 || exitCode === 3 || exitCode === 99) {

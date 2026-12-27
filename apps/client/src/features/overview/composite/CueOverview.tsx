@@ -1,4 +1,4 @@
-import { millisToString } from 'ontime-utils';
+import { isCueStandingBy, millisToString } from 'ontime-utils';
 
 import { useLoadedRundown } from '../../../common/hooks-query/useLoadedRundown';
 import { timerPlaceholder } from '../../../common/utils/styleUtils';
@@ -21,8 +21,10 @@ export function CueOverview() {
   const nextStart = live.nextCueId ? live.schedule[live.nextCueId]?.start : undefined;
   const untilCue = nextStart === undefined ? null : nextStart - live.now;
 
+  const isStandingBy =
+    live.isActive && nextCue !== undefined && isCueStandingBy(nextCue, live.schedule[nextCue.id], undefined, live.now);
   const isWaitingForGo = untilCue !== null && untilCue <= 0;
-  const cueLabel = nextCue ? `Cue: ${nextCue.label || 'Untitled'}` : 'Next cue';
+  const cueLabel = nextCue ? `${isStandingBy ? 'STAND BY' : 'Cue'}: ${nextCue.label || 'Untitled'}` : 'Next cue';
   const cueValue = untilCue === null ? timerPlaceholder : isWaitingForGo ? 'GO' : millisToString(untilCue);
 
   // the cue timer counts to the next thing to happen, the next cue or the end of the event
@@ -35,7 +37,7 @@ export function CueOverview() {
       <TimeColumn
         label={cueLabel}
         value={cueValue}
-        state={untilCue === null ? 'muted' : isWaitingForGo ? 'waiting' : 'active'}
+        state={untilCue === null ? 'muted' : isWaitingForGo || isStandingBy ? 'waiting' : 'active'}
         testId='next-cue-countdown'
         className={style.nextCue}
       />

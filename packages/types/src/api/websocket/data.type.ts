@@ -1,5 +1,6 @@
 import type { Client } from '../../definitions/Clients.type.js';
 import type { ProjectStartup } from '../../definitions/core/ProjectData.type.js';
+import type { CueGoRequest } from '../../definitions/runtime/CuePlayback.type.js';
 import type { RuntimeStore } from '../../definitions/runtime/RuntimeStore.type.js';
 import type { MaybeNumber } from '../../utils/utils.type.js';
 import type { RefetchKey } from './refetch.type.js';
@@ -16,6 +17,7 @@ export enum MessageTag {
   Dialog = 'dialog',
   RuntimeData = 'runtime-data',
   Refetch = 'refetch',
+  CueRequest = 'cue-request',
 }
 
 // CLIENT TO SERVER
@@ -46,6 +48,9 @@ type RefetchPacket = {
   };
 };
 
+/** Sent to the controller of the cues only, an operator pressed GO or Next in Ontime */
+type CueRequestPacket = { tag: MessageTag.CueRequest; payload: CueGoRequest };
+
 export type WsPacketToServer = PingPacket | SetClientPacket | SetClientPathPacket;
 export type WsPacketToClient =
   | PongPacket
@@ -55,4 +60,5 @@ export type WsPacketToClient =
   | DialogPacket
   | ListClientPacket
   | RuntimePacket
-  | RefetchPacket;
+  | RefetchPacket
+  | CueRequestPacket;

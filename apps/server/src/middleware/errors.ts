@@ -14,6 +14,16 @@ export class ConflictError extends Error {
   }
 }
 
+/** A conflict with a resource which the sender has not seen in its current state, the answer carries it */
+export class StaleEditError extends ConflictError {
+  constructor(
+    message: string,
+    readonly current: unknown,
+  ) {
+    super(message);
+  }
+}
+
 /** The domain rejects a payload which request validation cannot check */
 export class InvalidInputError extends Error {
   constructor(message: string, options?: ErrorOptions) {
