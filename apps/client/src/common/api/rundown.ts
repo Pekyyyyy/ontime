@@ -6,8 +6,11 @@ import {
   ProjectRundownsList,
   RenumberCues,
   Rundown,
-  RundownCues,
   RundownImportPayload,
+  TimelineCueChange,
+  TimelineCueId,
+  TimelineCuePatch,
+  TimelineCuePost,
   TransientEventPayload,
 } from 'ontime-types';
 
@@ -129,10 +132,35 @@ export async function putBatchEditEvents(rundownId: RundownId, data: BatchEditEn
 }
 
 /**
- * HTTP request to replace the timeline cues of a rundown
+ * HTTP request to create a timeline cue
  */
-export async function putTimelineCues(rundownId: RundownId, cues: RundownCues): Promise<AxiosResponse<Rundown>> {
-  return axios.put(`${rundownPath}/${rundownId}/cues`, { cues });
+export async function postTimelineCue(
+  rundownId: RundownId,
+  cue: TimelineCuePost,
+): Promise<AxiosResponse<TimelineCueChange>> {
+  return axios.post(`${rundownPath}/${rundownId}/cues`, cue);
+}
+
+/**
+ * HTTP request to edit a timeline cue
+ */
+export async function patchTimelineCue(
+  rundownId: RundownId,
+  cueId: TimelineCueId,
+  patch: TimelineCuePatch,
+): Promise<AxiosResponse<TimelineCueChange>> {
+  return axios.patch(`${rundownPath}/${rundownId}/cues/${cueId}`, patch);
+}
+
+/**
+ * HTTP request to delete a timeline cue
+ */
+export async function deleteTimelineCue(
+  rundownId: RundownId,
+  cueId: TimelineCueId,
+  revision?: number,
+): Promise<AxiosResponse<TimelineCueChange>> {
+  return axios.delete(`${rundownPath}/${rundownId}/cues/${cueId}`, { params: { revision } });
 }
 
 /**

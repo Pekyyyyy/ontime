@@ -34,6 +34,7 @@ const dbModel: Omit<DatabaseModel, 'projectId'> = {
     timeFormat: '24',
     language: 'en',
     auxTimerNames: ['', '', ''],
+    cueControl: 'ontime',
   },
   viewSettings: {
     overrideStyles: false,

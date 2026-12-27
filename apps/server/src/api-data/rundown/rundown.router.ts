@@ -8,6 +8,7 @@ import {
   RenumberCues,
   Rundown,
   RundownImportPayload,
+  TimelineCueChange,
 } from 'ontime-types';
 
 import { getDataProvider } from '../../classes/data-provider/DataProvider.js';
@@ -16,6 +17,7 @@ import { paramsWithId } from '../../middleware/validation.js';
 import { getCurrentRundown, getProcessedRundown } from './rundown.dao.js';
 import {
   addEntry,
+  addTimelineCue,
   applyDelay,
   batchEditEntries,
   cloneEntry,
@@ -25,8 +27,10 @@ import {
   deleteAllEntries,
   deleteEntries,
   deleteRundown,
+  deleteTimelineCue,
   duplicateExistingRundown,
   editEntry,
+  editTimelineCue,
   groupEntries,
   loadRundown,
   renameRundown,
@@ -50,6 +54,9 @@ import {
   rundownImportValidator,
   rundownPatchValidator,
   rundownPostValidator,
+  timelineCueDeleteValidator,
+  timelineCuePatchValidator,
+  timelineCuePostValidator,
   timelineCuesPutValidator,
 } from './rundown.validation.js';
 
@@ -266,5 +273,38 @@ router.put('/:rundownId/cues', timelineCuesPutValidator, async (req: Request, re
   const rundown = await setTimelineCues(req.params.rundownId, req.body.cues);
   res.status(200).send(rundown);
 });
+
+/**
+ * Creates a timeline cue
+ */
+router.post('/:rundownId/cues', timelineCuePostValidator, async (req: Request, res: Response<TimelineCueChange>) => {
+  const change = await addTimelineCue(req.params.rundownId, req.body);
+  res.status(201).send(change);
+});
+
+/**
+ * Edits a timeline cue
+ */
+router.patch(
+  '/:rundownId/cues/:cueId',
+  timelineCuePatchValidator,
+  async (req: Request, res: Response<TimelineCueChange>) => {
+    const change = await editTimelineCue(req.params.rundownId, req.params.cueId, req.body);
+    res.status(200).send(change);
+  },
+);
+
+/**
+ * Deletes a timeline cue
+ */
+router.delete(
+  '/:rundownId/cues/:cueId',
+  timelineCueDeleteValidator,
+  async (req: Request, res: Response<TimelineCueChange>) => {
+    const { revision } = matchedData<{ revision?: number }>(req, { locations: ['query'] });
+    const change = await deleteTimelineCue(req.params.rundownId, req.params.cueId, revision);
+    res.status(200).send(change);
+  },
+);
 
 // #endregion operations on rundown entries =======================

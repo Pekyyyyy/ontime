@@ -694,6 +694,18 @@ type LifecycleEvent = {
   unloaded?: Readonly<RuntimeState>;
 };
 
+/** consumers which act on playback cycles, eg: the cues which fire with the GO of an event */
+const lifecycleListeners = new Set<(cycle: TimerLifeCycle) => void>();
+
+/**
+ * Calls the listener with every playback cycle, once the runtime has committed and published its state
+ * @returns a function which removes the listener
+ */
+export function onLifecycle(listener: (cycle: TimerLifeCycle) => void): () => void {
+  lifecycleListeners.add(listener);
+  return () => lifecycleListeners.delete(listener);
+}
+
 /**
  * Reports a playback cycle to reports and automations
  * Delivery waits for the current call to finish, so the runtime has committed and broadcast its state,
@@ -711,6 +723,7 @@ function emitLifecycle({ cycle, state, unloaded }: LifecycleEvent) {
         triggerReportEntry(TimerLifeCycle.onStart, state);
       }
       triggerAutomations(cycle);
+      for (const listener of lifecycleListeners) listener(cycle);
     } catch (error) {
       logger.error(LogOrigin.Playback, 'Lifecycle delivery failed', { cycle, error: getErrorMessage(error) });
     }

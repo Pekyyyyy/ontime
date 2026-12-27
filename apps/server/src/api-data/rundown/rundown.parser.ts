@@ -14,6 +14,7 @@ import {
   RundownCues,
   RundownEntries,
   TimelineCue,
+  TimelineCueData,
   TimelineCueEnd,
   TimelineCueStart,
   isOntimeDelay,
@@ -206,8 +207,13 @@ function isId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
-function parseOffset(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
+function parseDuration(value: unknown): number {
+  return Math.max(0, parseEventOffset(value));
+}
+
+/** an offset from the GO of an event, negative before it */
+function parseEventOffset(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : 0;
 }
 
 function parseCueStart(value: unknown): TimelineCueStart | null {
@@ -217,12 +223,12 @@ function parseCueStart(value: unknown): TimelineCueStart | null {
       return isId(value.eventId) ? { trigger: 'event-go', eventId: value.eventId } : null;
     case 'inside-event':
       return isId(value.eventId)
-        ? { trigger: 'inside-event', eventId: value.eventId, offset: parseOffset(value.offset) }
+        ? { trigger: 'inside-event', eventId: value.eventId, offset: parseEventOffset(value.offset) }
         : null;
     case 'auto-follow':
     case 'auto-continue':
       return isId(value.cueId)
-        ? { trigger: value.trigger, cueId: value.cueId, offset: parseOffset(value.offset) }
+        ? { trigger: value.trigger, cueId: value.cueId, offset: parseDuration(value.offset) }
         : null;
     default:
       return null;
@@ -233,12 +239,12 @@ function parseCueEnd(value: unknown): TimelineCueEnd | null {
   if (!isRecord(value)) return null;
   switch (value.trigger) {
     case 'duration':
-      return { trigger: 'duration', duration: parseOffset(value.duration) };
+      return { trigger: 'duration', duration: parseDuration(value.duration) };
     case 'event-go':
       return isId(value.eventId) ? { trigger: 'event-go', eventId: value.eventId } : null;
     case 'inside-event':
       return isId(value.eventId)
-        ? { trigger: 'inside-event', eventId: value.eventId, offset: parseOffset(value.offset) }
+        ? { trigger: 'inside-event', eventId: value.eventId, offset: parseEventOffset(value.offset) }
         : null;
     default:
       return null;
@@ -257,38 +263,58 @@ export function parseTimelineCues(data: unknown, emitError?: ErrorEmitter): Rund
     return cues;
   }
 
-  for (const key in data) {
-    const raw = data[key];
-    if (!isRecord(raw) || !isId(raw.track)) {
+  for (const key of Object.keys(data)) {
+    const cue = parseTimelineCue(key, data[key]);
+    if (!cue) {
       emitError?.('Skipping invalid timeline cue');
       continue;
-    }
-    const start = parseCueStart(raw.start);
-    const end = parseCueEnd(raw.end);
-    if (!start || !end) {
-      emitError?.('Skipping timeline cue with invalid triggers');
-      continue;
-    }
-    const cue: TimelineCue = {
-      id: key,
-      track: raw.track,
-      label: typeof raw.label === 'string' ? raw.label : '',
-      note: typeof raw.note === 'string' ? raw.note : '',
-      colour: typeof raw.colour === 'string' ? raw.colour : '',
-      start,
-      end,
-      goMode: raw.goMode === 'manual' ? 'manual' : 'auto',
-      followsDelay: typeof raw.followsDelay === 'boolean' ? raw.followsDelay : true,
-    };
-    const nextEvent = raw.nextEvent as Record<string, unknown> | null | undefined;
-    if (nextEvent && (nextEvent.trigger === 'auto-follow' || nextEvent.trigger === 'auto-continue')) {
-      const offset = Number(nextEvent.offset);
-      cue.nextEvent = { trigger: nextEvent.trigger, offset: Number.isFinite(offset) ? Math.max(0, offset) : 0 };
-      if (typeof nextEvent.eventId === 'string' && nextEvent.eventId) cue.nextEvent.eventId = nextEvent.eventId;
     }
     cues[key] = cue;
   }
   return cues;
+}
+
+/**
+ * Parses the shape of an untrusted timeline cue
+ * @returns null when the cue has no lane, or a trigger is not valid
+ */
+export function parseTimelineCue(id: string, raw: unknown): TimelineCue | null {
+  if (!isRecord(raw) || !isId(raw.track)) return null;
+  const start = parseCueStart(raw.start);
+  const end = parseCueEnd(raw.end);
+  if (!start || !end) return null;
+
+  const cue: TimelineCue = {
+    id,
+    track: raw.track,
+    label: typeof raw.label === 'string' ? raw.label : '',
+    note: typeof raw.note === 'string' ? raw.note : '',
+    colour: typeof raw.colour === 'string' ? raw.colour : '',
+    start,
+    end,
+    goMode: raw.goMode === 'manual' ? 'manual' : 'auto',
+    followsDelay: typeof raw.followsDelay === 'boolean' ? raw.followsDelay : true,
+    standby: parseDuration(raw.standby),
+    data: parseCueData(raw.data),
+    revision: typeof raw.revision === 'number' && Number.isInteger(raw.revision) ? raw.revision : 0,
+  };
+  const nextEvent = raw.nextEvent as Record<string, unknown> | null | undefined;
+  if (nextEvent && (nextEvent.trigger === 'auto-follow' || nextEvent.trigger === 'auto-continue')) {
+    const offset = Number(nextEvent.offset);
+    cue.nextEvent = { trigger: nextEvent.trigger, offset: Number.isFinite(offset) ? Math.max(0, offset) : 0 };
+    if (typeof nextEvent.eventId === 'string' && nextEvent.eventId) cue.nextEvent.eventId = nextEvent.eventId;
+  }
+  return cue;
+}
+
+function parseCueData(value: unknown): TimelineCueData {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      (entry): entry is [string, TimelineCueData[string]] =>
+        typeof entry[1] === 'string' || typeof entry[1] === 'boolean' || Number.isFinite(entry[1]),
+    ),
+  );
 }
 
 /**

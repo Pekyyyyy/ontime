@@ -33,6 +33,9 @@ function makeCue(patch: Partial<TimelineCue> & Pick<TimelineCue, 'id'>): Timelin
     end: { trigger: 'duration', duration: 50 },
     goMode: 'auto',
     followsDelay: true,
+    standby: 0,
+    data: {},
+    revision: 0,
     ...patch,
   };
 }
@@ -251,5 +254,19 @@ describe('cues which start an event', () => {
     const result = sanitiseTimelineCues(cues, spans, customFields, { a: { start: 150, end: 200 } });
     expect(result.a.nextEvent).toEqual({ trigger: 'auto-follow', offset: 0 });
     expect(result.a.start).toEqual({ trigger: 'inside-event', eventId: 'e2', offset: 50 });
+  });
+});
+
+describe('cues before an event', () => {
+  const start = { trigger: 'inside-event', eventId: 'e3', offset: -20 } as const;
+
+  it('start ahead of its GO', () => {
+    const cues = toCues(makeCue({ id: 'a', start }));
+    expect(resolveTimelineCues(cues, spans).a.start).toBe(280);
+  });
+
+  it('stay tied to the event they count down to when they move', () => {
+    expect(anchorStartAt(start, 270, { spans, resolved: {} })).toEqual({ ...start, offset: -30 });
+    expect(anchorStartAt(start, 300, { spans, resolved: {} })).toEqual({ trigger: 'event-go', eventId: 'e3' });
   });
 });

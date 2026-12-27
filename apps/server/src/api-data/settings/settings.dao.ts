@@ -14,10 +14,11 @@ export function getSettings(): Readonly<Settings> {
 
 /**
  * Replaces the stored settings, keeping the stored app version
+ * Who runs the cues is kept too: a form saved with an old value would hand over a running show
  */
 export async function editSettings(newData: Settings): Promise<Settings> {
   const settings = getDataProvider().getSettings();
-  const data = { ...newData, version: settings.version };
+  const data = { ...newData, version: settings.version, cueControl: settings.cueControl };
 
   if (deepEqual(data, settings)) {
     return data;

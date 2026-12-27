@@ -199,6 +199,10 @@ export const connectSocket = () => {
           break;
         }
 
+        case MessageTag.CueRequest:
+          // only a controller of the cues is sent requests
+          break;
+
         case MessageTag.Dialog: {
           if (payload.dialog === 'welcome') {
             const { dialog, ...projectStartup } = payload;

@@ -5,6 +5,7 @@ import {
   OffsetMode,
   OntimeEvent,
   PatchWithId,
+  Playback,
   SimpleDirection,
   SimplePlayback,
 } from 'ontime-types';
@@ -17,7 +18,16 @@ import { getCurrentRundown, getProjectCustomFields } from '../api-data/rundown/r
 import { editEntry } from '../api-data/rundown/rundown.service.js';
 import { ONTIME_VERSION } from '../ONTIME_VERSION.js';
 import { auxTimerService } from '../services/aux-timer-service/auxTimer.service.js';
-import { cueService } from '../services/cue-service/cue.service.js';
+import { cueService, type CueGoContext } from '../services/cue-service/cue.service.js';
+import {
+  attachController,
+  detachController,
+  isController,
+  isExternalControl,
+  requestGo,
+  setCueControl,
+  setRunningTimecode,
+} from '../services/cue-service/cueControl.service.js';
 import * as messageService from '../services/message-service/message.service.js';
 import { validateMessage, validateTimerMessage } from '../services/message-service/message.utils.js';
 import { runtimeService } from '../services/runtime-service/runtime.service.js';
@@ -25,6 +35,7 @@ import { handleTeleprompterCommand } from '../services/teleprompter-service/tele
 import { eventStore } from '../stores/EventStore.js';
 import * as assert from '../utils/assert.js';
 import { coerceEnum } from '../utils/coerceType.js';
+import { parseCueCommand, parseRunningTimecode } from './integration.cues.js';
 import { parseTeleprompterCommand } from './integration.teleprompter.js';
 import { isValidChangeProperty, parseProperty } from './integration.utils.js';
 
@@ -44,19 +55,25 @@ const attributedActions = new Set<ApiActionTag>([
   'cue',
 ]);
 
-/**
- * @param client - name of the websocket client which sent the action
- */
-export function dispatchFromAdapter(tag: string, payload: unknown, source: 'osc' | 'ws' | 'http', client?: string) {
+/** the websocket client which sent an action */
+type ActionClient = { id: string; name: string; type: string };
+type ActionSender = { source: 'osc' | 'ws' | 'http'; client?: ActionClient };
+
+export function dispatchFromAdapter(
+  tag: string,
+  payload: unknown,
+  source: ActionSender['source'],
+  client?: ActionClient,
+) {
   const action = tag.toLowerCase();
   const handler = actionHandlers[action as ApiActionTag];
   lastRequest = new Date();
 
   if (handler) {
     if (attributedActions.has(action as ApiActionTag)) {
-      logger.info(LogOrigin.Api, 'Action received', { action, source, client });
+      logger.info(LogOrigin.Api, 'Action received', { action, source, client: client?.name });
     }
-    return handler(payload);
+    return handler(payload, { source, client });
   } else {
     throw new Error(`Unhandled message ${tag}`);
   }
@@ -67,8 +84,24 @@ export function getLastRequest() {
 }
 
 type ActionHandler =
-  | ((payload: unknown) => { payload: unknown })
-  | ((payload: unknown) => Promise<{ payload: unknown }>);
+  | ((payload: unknown, sender: ActionSender) => { payload: unknown })
+  | ((payload: unknown, sender: ActionSender) => Promise<{ payload: unknown }>);
+
+/**
+ * While a controller runs the cues, the buttons of Ontime ask it for a GO
+ * A GO from the controller, or from any other integration, is an order and plays
+ */
+function shouldAskController({ client }: ActionSender): boolean {
+  return client?.type === 'ontime' && !isController(client.id) && isExternalControl();
+}
+
+function getSenderName({ source, client }: ActionSender): string {
+  return client?.name ?? source;
+}
+
+function getGoContext(sender: ActionSender): CueGoContext {
+  return { sender: getSenderName(sender) };
+}
 
 const actionHandlers: Record<ApiActionTag, ActionHandler> = {
   /* General */
@@ -126,8 +159,13 @@ const actionHandlers: Record<ApiActionTag, ActionHandler> = {
     return { payload: newMessage };
   },
   /* Playback */
-  start: (payload) => {
+  start: (payload, sender) => {
     if (payload === undefined) {
+      const armedEventId = eventStore.get('timer')?.playback === Playback.Armed ? eventStore.get('eventNow')?.id : null;
+      if (armedEventId && shouldAskController(sender)) {
+        requestGo({ cueId: null, eventId: armedEventId }, getSenderName(sender));
+        return { payload: 'requested' };
+      }
       return successPayloadOrError(runtimeService.start(), 'Unable to start');
     }
 
@@ -156,8 +194,14 @@ const actionHandlers: Record<ApiActionTag, ActionHandler> = {
     }
 
     if (payload === 'next') {
+      if (shouldAskController(sender)) {
+        const cueId = cueService.findNextInEvent();
+        const eventId = cueId ? null : (eventStore.get('eventNext')?.id ?? null);
+        requestGo({ cueId, eventId }, getSenderName(sender));
+        return { payload: 'requested' };
+      }
       // the cues of the running event play before the show moves on
-      if (cueService.goNextInEvent()) return { payload: 'success' };
+      if (cueService.goNextInEvent(getGoContext(sender))) return { payload: 'success' };
       return successPayloadOrError(runtimeService.startNext(), 'Unable to start next event');
     }
 
@@ -330,25 +374,55 @@ const actionHandlers: Record<ApiActionTag, ActionHandler> = {
     return { payload: 'success' };
   },
   /* Timeline cues */
-  cue: (payload) => {
-    if (payload === 'next') {
-      cueService.goNext();
-      return { payload: 'success' };
+  cue: async (payload, sender) => {
+    const command = parseCueCommand(payload);
+    switch (command.type) {
+      case 'next':
+        if (shouldAskController(sender)) {
+          requestGo({ cueId: cueService.findNext(), eventId: null }, getSenderName(sender));
+          return { payload: 'requested' };
+        }
+        cueService.goNext(getGoContext(sender));
+        break;
+      case 'go':
+        if (shouldAskController(sender)) {
+          cueService.assertArmed(command.cueId);
+          requestGo({ cueId: command.cueId, eventId: null }, getSenderName(sender));
+          return { payload: 'requested' };
+        }
+        cueService.go(command.cueId, {
+          ...getGoContext(sender),
+          ...(command.timecode && { timecode: command.timecode }),
+        });
+        break;
+      case 'rearm':
+        cueService.rearm(command.cueId);
+        break;
+      case 'test':
+        cueService.test(command.cueId);
+        break;
+      case 'panic':
+        cueService.panic();
+        break;
+      case 'rearm-all':
+        cueService.rearmAll();
+        break;
+      case 'control':
+        await setCueControl(command.mode);
+        break;
+      case 'controller':
+        if (!sender.client) throw new Error('A cue controller connects over websocket');
+        if (command.action === 'attach') attachController(sender.client.id, sender.client.name);
+        else detachController(sender.client.id);
+        break;
+      default:
+        command satisfies never;
     }
-    if (payload === 'panic') {
-      cueService.panic();
-      return { payload: 'success' };
-    }
-    if (payload === 'rearm-all') {
-      cueService.rearmAll();
-      return { payload: 'success' };
-    }
-    assert.isObject(payload);
-    const command = payload as Record<string, unknown>;
-    if (typeof command.go === 'string') cueService.go(command.go);
-    else if (typeof command.rearm === 'string') cueService.rearm(command.rearm);
-    else if (typeof command.test === 'string') cueService.test(command.test);
-    else throw new Error('Cue command must be next, panic, rearm-all, or one of go, rearm or test with a cue id');
+    return { payload: 'success' };
+  },
+  /* the clock of a controller, arrives up to every frame */
+  timecode: (payload) => {
+    setRunningTimecode(parseRunningTimecode(payload));
     return { payload: 'success' };
   },
   /* Teleprompter */

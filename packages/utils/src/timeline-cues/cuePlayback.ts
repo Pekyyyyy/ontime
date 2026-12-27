@@ -91,6 +91,19 @@ export function getCueSchedule(
 }
 
 /**
+ * Whether a cue is armed and fires by itself once its time comes
+ * - automatic cues
+ * - cues chained to a cue which ran
+ * Manual cues wait for a GO
+ */
+function isWaitingForTime(cue: TimelineCue, playback: Readonly<PlaybackEntries>): boolean {
+  if (playback[cue.id]) return false;
+  if (!isChainedCue(cue)) return cue.goMode === 'auto';
+  const reference = playback[cue.start.cueId];
+  return reference?.status === 'running' || reference?.status === 'done';
+}
+
+/**
  * Lists the cues which should fire by themselves now
  * - automatic cues whose time came, unless it passed long ago
  * - cues chained to a cue which ran, once their wait is over
@@ -107,19 +120,45 @@ export function getDueCues(
   for (const cueId in cues) {
     const cue = cues[cueId];
     const times = schedule[cueId];
-    if (!times || playback[cueId]) continue;
-
-    if (isChainedCue(cue)) {
-      const reference = playback[cue.start.cueId];
-      const hasReferenceRun = reference?.status === 'running' || reference?.status === 'done';
-      if (hasReferenceRun && now >= times.start) due.push({ id: cueId, start: times.start });
-      continue;
-    }
-
-    if (cue.goMode !== 'auto') continue;
-    if (now >= times.start && now - times.start <= grace) due.push({ id: cueId, start: times.start });
+    if (!times || now < times.start || !isWaitingForTime(cue, playback)) continue;
+    if (isChainedCue(cue) || now - times.start <= grace) due.push({ id: cueId, start: times.start });
   }
   return due.sort((a, b) => a.start - b.start).map((item) => item.id);
+}
+
+/**
+ * When the next cue fires by itself, along the timeline
+ * @returns null when no cue is waiting for its time
+ */
+export function getNextFireTime(
+  cues: Readonly<RundownCues>,
+  schedule: CueSchedule,
+  playback: Readonly<PlaybackEntries>,
+  now: number,
+): number | null {
+  let next: number | null = null;
+  for (const cueId in cues) {
+    const start = schedule[cueId]?.start;
+    if (start === undefined || start <= now || !isWaitingForTime(cues[cueId], playback)) continue;
+    if (next === null || start < next) next = start;
+  }
+  return next;
+}
+
+/**
+ * Whether a cue is standing by: armed, with its time close enough for its standby call
+ * A manual cue stands by until it has its GO
+ */
+export function isCueStandingBy(
+  cue: TimelineCue,
+  times: CueScheduleEntry | undefined,
+  entry: CuePlaybackEntry | undefined,
+  now: number,
+  grace = cueFireGrace,
+): boolean {
+  if (cue.standby === 0 || !times || entry) return false;
+  if (now < times.start - cue.standby) return false;
+  return cue.goMode === 'manual' || now - times.start <= grace;
 }
 
 /**

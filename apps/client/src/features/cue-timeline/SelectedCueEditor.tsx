@@ -1,11 +1,11 @@
-import { OntimeEvent, RundownCues, TimelineCueId, isOntimeEvent } from 'ontime-types';
+import { OntimeEvent, RundownCues, isOntimeEvent } from 'ontime-types';
 import { getTimelineEventSpans } from 'ontime-utils';
 import { useMemo } from 'react';
 
 import useCustomFields from '../../common/hooks-query/useCustomFields';
 import useRundown from '../../common/hooks-query/useRundown';
 import CueInspector from './CueInspector';
-import { makeTimelineModelFromSpans, removeCue } from './cueTimeline.utils';
+import { makeTimelineModelFromSpans } from './cueTimeline.utils';
 import { useCueSelection } from './useCueSelection';
 import { useTimelineCueActions } from './useTimelineCueActions';
 
@@ -16,7 +16,7 @@ import { useTimelineCueActions } from './useTimelineCueActions';
 export default function SelectedCueEditor() {
   const { data: rundown } = useRundown();
   const { data: customFields } = useCustomFields();
-  const { setCues } = useTimelineCueActions();
+  const { saveCue, deleteCue } = useTimelineCueActions();
   const selectedCueId = useCueSelection((state) => state.selectedCueId);
   const setSelectedCueId = useCueSelection((state) => state.setSelectedCueId);
 
@@ -45,12 +45,12 @@ export default function SelectedCueEditor() {
       model={model}
       eventLabels={eventLabels}
       eventOrder={model.spans.map((span) => span.id)}
-      onChange={(next: RundownCues, selectId?: TimelineCueId) => {
-        void setCues(next);
-        if (selectId) setSelectedCueId(selectId);
+      onChange={(next) => {
+        void saveCue(next);
+        if (next.id !== cue.id) setSelectedCueId(next.id);
       }}
       onDelete={() => {
-        void setCues(removeCue(cues, cue.id, model.spans, model.resolved));
+        void deleteCue(cue.id);
         setSelectedCueId(null);
       }}
       onClose={() => setSelectedCueId(null)}

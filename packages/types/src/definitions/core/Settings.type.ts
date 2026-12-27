@@ -1,3 +1,4 @@
+import type { CueControlMode } from '../runtime/CuePlayback.type.js';
 import type { TimeFormat } from './TimeFormat.type.js';
 
 export type Settings = {
@@ -11,4 +12,6 @@ export type Settings = {
    * An empty string means the timer is unnamed and consumers show the default label
    */
   auxTimerNames: [string, string, string];
+  /** who runs the timeline cues, changed with the cue action and never with the other settings */
+  cueControl: CueControlMode;
 };

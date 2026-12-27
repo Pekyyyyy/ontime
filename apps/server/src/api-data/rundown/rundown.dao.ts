@@ -57,6 +57,7 @@ import {
   getUniqueId,
   IncrementNumber,
   makeDeepClone,
+  stampCueRevisions,
 } from './rundown.utils.js';
 
 /**
@@ -194,7 +195,14 @@ export function createTransaction(
           cachedRundown.flatOrder = metadata.flatEntryOrder;
           rundownMetadata = metadata;
         }
-        setCues(cachedRundown, reconcileCues(cachedRundown, rundown.cues, customFields, previousCueTimes));
+        setCues(
+          cachedRundown,
+          stampCueRevisions(
+            reconcileCues(cachedRundown, rundown.cues, customFields, previousCueTimes),
+            cachedRundown.cues,
+            cachedRundown.revision,
+          ),
+        );
 
         // persist after all mutations are applied
         await getDataProvider().setRundown(cachedRundown.id, cachedRundown);
@@ -210,7 +218,14 @@ export function createTransaction(
           rundown.order = processedData.order;
           rundown.flatOrder = processedData.flatEntryOrder;
         }
-        setCues(rundown, reconcileCues(rundown, rundown.cues, customFields, previousCueTimes));
+        setCues(
+          rundown,
+          stampCueRevisions(
+            reconcileCues(rundown, rundown.cues, customFields, previousCueTimes),
+            sourceRundown.cues,
+            rundown.revision,
+          ),
+        );
         await getDataProvider().setRundown(targetId, rundown);
         committedRundown = rundown;
         committedRevision = rundown.revision;

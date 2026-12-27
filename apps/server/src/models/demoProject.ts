@@ -37,6 +37,7 @@ export const demoDb: Omit<DatabaseModel, 'projectId'> = {
     timeFormat: '24',
     language: 'en',
     auxTimerNames: ['Q&A', 'Break', 'Reset'],
+    cueControl: 'ontime',
   },
   viewSettings: {
     dangerColor: '#ff7300',

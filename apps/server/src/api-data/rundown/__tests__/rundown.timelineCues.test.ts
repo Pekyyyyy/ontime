@@ -4,7 +4,16 @@ import { sendRefetch } from '../../../adapters/WebsocketAdapter.js';
 import { makeOntimeEvent, makeRundown } from '../__mocks__/rundown.mocks.js';
 import { getCurrentRundown, rundownCache } from '../rundown.dao.js';
 import { parseRundown, parseTimelineCues } from '../rundown.parser.js';
-import { deleteCustomField, deleteEntries, editCustomField, setTimelineCues } from '../rundown.service.js';
+import {
+  addTimelineCue,
+  deleteCustomField,
+  deleteEntries,
+  deleteTimelineCue,
+  editCustomField,
+  editEntry,
+  editTimelineCue,
+  setTimelineCues,
+} from '../rundown.service.js';
 
 const storedRundowns: Record<string, Rundown> = {};
 
@@ -45,6 +54,9 @@ function makeCue(patch: Partial<TimelineCue> & Pick<TimelineCue, 'id'>): Timelin
     end: { trigger: 'duration', duration: 1000 },
     goMode: 'auto',
     followsDelay: true,
+    standby: 0,
+    data: {},
+    revision: 0,
     ...patch,
   };
 }
@@ -102,6 +114,63 @@ describe('timeline cues', () => {
     await deleteCustomField('cams');
     expect(getCurrentRundown().cues).toBeUndefined();
   });
+
+  it('refuses an edit of a cue which changed since it was read, and answers with the current one', async () => {
+    const { cue } = await addTimelineCue('loaded', makeCue({ id: 'one', data: { camera: '41', lens: 85 } }));
+    const edited = await editTimelineCue('loaded', 'one', { label: 'first', revision: cue!.revision });
+
+    await expect(editTimelineCue('loaded', 'one', { label: 'second', revision: cue!.revision })).rejects.toMatchObject({
+      current: { label: 'first', revision: edited.cue!.revision },
+    });
+    await expect(deleteTimelineCue('loaded', 'one', cue!.revision)).rejects.toThrow('has changed');
+
+    // a cue which is made again under the same id does not repeat a revision
+    await deleteTimelineCue('loaded', 'one', edited.cue!.revision);
+    const again = await addTimelineCue('loaded', makeCue({ id: 'one' }));
+    expect([cue!.revision, edited.cue!.revision]).not.toContain(again.cue!.revision);
+  });
+
+  it('merges the data of a cue, and removes a key with null', async () => {
+    await addTimelineCue('loaded', makeCue({ id: 'one', data: { camera: '41', lens: 85 } }));
+    const { cue } = await editTimelineCue('loaded', 'one', { data: { qlab: '12', lens: null } });
+    expect(cue?.data).toEqual({ camera: '41', qlab: '12' });
+  });
+
+  it('only gives a new revision to the cues an edit changed', async () => {
+    await setTimelineCues('loaded', {
+      one: makeCue({ id: 'one' }),
+      follow: makeCue({ id: 'follow', start: { trigger: 'auto-follow', cueId: 'one', offset: 0 } }),
+      other: makeCue({ id: 'other' }),
+    });
+    const before = getCurrentRundown().cues!.other.revision;
+
+    const change = await deleteTimelineCue('loaded', 'one');
+    // the cue which followed keeps its place, the sender learns about it
+    expect(change.changed).toMatchObject([
+      { id: 'follow', start: { trigger: 'inside-event', eventId: 'a', offset: 1000 }, revision: change.revision },
+    ]);
+    expect(change).toMatchObject({ cue: null, removed: [] });
+    expect(getCurrentRundown().cues!.other.revision).toBe(before);
+  });
+
+  it.each([
+    ['lane', { track: 'unknown' }],
+    ['event', { start: { trigger: 'event-go', eventId: 'gone' } }],
+    ['cue', { start: { trigger: 'auto-follow', cueId: 'gone', offset: 0 } }],
+    ['cue but itself', { start: { trigger: 'auto-follow', cueId: 'one', offset: 0 } }],
+  ] as const)('refuses a cue which names no known %s', async (_name, patch) => {
+    await addTimelineCue('loaded', makeCue({ id: 'one' }));
+    await expect(editTimelineCue('loaded', 'one', patch)).rejects.toThrow();
+    expect(getCurrentRundown().cues!.one.start).toEqual({ trigger: 'event-go', eventId: 'a' });
+  });
+
+  it('refuses an edit of an event which changed since it was read', async () => {
+    const edited = await editEntry('loaded', { id: 'a', title: 'first', revision: 1 });
+    expect(edited).toMatchObject({ title: 'first', revision: 2 });
+    await expect(editEntry('loaded', { id: 'a', title: 'second', revision: 1 })).rejects.toMatchObject({
+      current: { title: 'first', revision: 2 },
+    });
+  });
 });
 
 describe('parseTimelineCues()', () => {
@@ -131,6 +200,9 @@ describe('parseTimelineCues()', () => {
         end: { trigger: 'duration', duration: 0 },
         goMode: 'auto',
         followsDelay: true,
+        standby: 0,
+        data: {},
+        revision: 0,
       },
     });
     expect(errors).toHaveLength(2);

@@ -1,4 +1,13 @@
-import type { OntimeEventReport, OntimeReport, PlayableEvent, ReportData, Rundown, ShowReport } from 'ontime-types';
+import type {
+  OntimeCueReport,
+  OntimeEventReport,
+  OntimeReport,
+  PlayableEvent,
+  ReportData,
+  Rundown,
+  ShowReport,
+  TimelineCueId,
+} from 'ontime-types';
 import { RefetchKey, TimerLifeCycle } from 'ontime-types';
 import type { DeepReadonly } from 'ts-essentials';
 
@@ -8,6 +17,7 @@ import { getCurrentRundown } from '../rundown/rundown.dao.js';
 import { getActualShowTimes, getPlannedShowDuration } from './report.utils.js';
 
 const report = new Map<string, OntimeEventReport>();
+const cueReport = new Map<TimelineCueId, OntimeCueReport>();
 
 let formattedReport: OntimeReport | null = null;
 const emptyPlannedTimes: Pick<ShowReport, 'plannedStart' | 'plannedEnd' | 'plannedDuration'> = {
@@ -47,6 +57,7 @@ export function clear(id?: string) {
   } else {
     // A full clear makes the next event start a new report instead of resuming this run.
     report.clear();
+    cueReport.clear();
     resetReportPlan();
   }
 
@@ -103,6 +114,14 @@ export function triggerReportEntry(
   }
 }
 
+/**
+ * Records a cue which had its GO, a cue which runs again replaces its record as an event does
+ */
+export function reportCueGo(record: OntimeCueReport) {
+  cueReport.set(record.cueId, record);
+  notifyChange(RefetchKey.Report);
+}
+
 function getScheduleSnapshot(
   event: Pick<PlayableEvent, 'timeStart' | 'dayOffset' | 'duration'>,
 ): Pick<OntimeEventReport, 'scheduledStart' | 'scheduledDay' | 'scheduledDuration'> {
@@ -144,6 +163,7 @@ function generateShowReport(): ShowReport {
 export function generateReport(): ReportData {
   return {
     eventReports: generate(),
+    cueReports: Object.fromEntries(cueReport),
     rundown: rundownSnapshot,
     show: generateShowReport(),
   };

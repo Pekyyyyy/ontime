@@ -191,10 +191,24 @@ function anchorToEvent(
   const span = getEventAtTime(spans, time);
   if (!span) return null;
   const offset = Math.round(time - span.start);
-  if (offset <= 0) {
+  if (offset === 0) {
     return { trigger: 'event-go', eventId: span.id };
   }
   return { trigger: 'inside-event', eventId: span.id, offset };
+}
+
+/**
+ * A time before the event which it counts down to stays tied to that event, and not to the one it falls in
+ */
+function anchorBeforeEvent<T extends TimelineCueStart | TimelineCueEnd>(
+  anchor: T,
+  time: number,
+  { spans, snap = 0 }: AnchorOptions,
+): T | null {
+  if (anchor.trigger !== 'inside-event' || anchor.offset >= 0) return null;
+  const go = spans.find((span) => span.id === anchor.eventId)?.start;
+  if (go === undefined || time >= go || spans.some((span) => Math.abs(span.start - time) <= snap)) return null;
+  return { ...anchor, offset: Math.round(time - go) };
 }
 
 /**
@@ -204,7 +218,7 @@ export function anchorStartAt(start: TimelineCueStart, time: number, options: An
   switch (start.trigger) {
     case 'event-go':
     case 'inside-event':
-      return anchorToEvent(time, options) ?? start;
+      return anchorBeforeEvent(start, time, options) ?? anchorToEvent(time, options) ?? start;
     case 'auto-follow': {
       const reference = options.resolved[start.cueId];
       if (!reference) return start;
@@ -226,7 +240,7 @@ export function anchorEndAt(end: TimelineCueEnd, time: number, start: number, op
   if (end.trigger === 'duration') {
     return { trigger: 'duration', duration: Math.round(safeTime - start) };
   }
-  return anchorToEvent(safeTime, options) ?? end;
+  return anchorBeforeEvent(end, safeTime, options) ?? anchorToEvent(safeTime, options) ?? end;
 }
 
 /**
@@ -248,7 +262,7 @@ export function makeStart(
   const span = options.spans.find((candidate) => candidate.id === eventId);
   if (!span) return null;
   if (trigger === 'event-go') return { trigger, eventId };
-  return { trigger, eventId, offset: Math.max(0, Math.round(time - span.start)) };
+  return { trigger, eventId, offset: Math.round(time - span.start) };
 }
 
 /**
@@ -269,7 +283,7 @@ export function makeEnd(
   const span = options.spans.find((candidate) => candidate.id === eventId);
   if (!span) return null;
   if (trigger === 'event-go') return { trigger, eventId };
-  return { trigger, eventId, offset: Math.max(0, Math.round(time - span.start)) };
+  return { trigger, eventId, offset: Math.round(time - span.start) };
 }
 
 /**

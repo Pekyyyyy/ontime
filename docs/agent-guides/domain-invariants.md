@@ -56,6 +56,16 @@ Pass time/state explicitly to keep rules deterministic and unit-testable.
 
 Runtime state owns roll transitions: it decides what loads and starts, the runtime service only reports what happened.
 
+## Timeline cues
+
+Integrations depend on the contract in [cue API](../cue-api.md), keep it in step with the code.
+
+- A cue's `revision` is the rundown revision which last changed it, stamped when the rundown is committed. Clients send it back and compare it for equality only.
+- The editor saves single cues with the fields which changed, never the whole set: another app may be editing the others.
+- In external control nothing fires a cue without an order. Losing, attaching or reconnecting a controller never changes the mode, only an explicit `control` action does.
+- Taking control back never fires cues whose time already passed.
+- `cuePlayback` is live state and clears on Stop, `cueReports` is the record of what ran.
+
 ## Lifecycle events
 
 - Playback cycles (load, start, finish, phases, pause, stop) reach reports and automations once each, in the order they happened, after the runtime has committed its state. They are never merged, unlike data changes.

@@ -1,4 +1,4 @@
-import { body, param } from 'express-validator';
+import { body, param, query } from 'express-validator';
 import { type EntryId, type InsertOptions, type OntimeGroup, type Rundown } from 'ontime-types';
 import { validateRundownTitle } from 'ontime-utils';
 
@@ -78,7 +78,11 @@ export const clonePostValidator = [
   requestValidationFunction,
 ];
 
-export const entryPutValidator = [body('id').isString().trim().notEmpty(), requestValidationFunction];
+export const entryPutValidator = [
+  body('id').isString().trim().notEmpty(),
+  body('revision').optional().isInt().toInt(),
+  requestValidationFunction,
+];
 
 export const entryBatchPutValidator = [
   body('data').isObject(),
@@ -115,6 +119,31 @@ export const rundownArrayOfIds = [
 export const timelineCuesPutValidator = [
   param('rundownId').isString().trim().notEmpty(),
   body('cues').isObject(),
+  requestValidationFunction,
+];
+
+export const timelineCuePostValidator = [
+  param('rundownId').isString().trim().notEmpty(),
+  body('id').optional().isString().notEmpty().not().equals('__proto__'),
+  body('track').isString().notEmpty(),
+  body('start').isObject(),
+  body('end').isObject(),
+  body('data').optional().isObject(),
+  requestValidationFunction,
+];
+
+export const timelineCuePatchValidator = [
+  param('rundownId').isString().trim().notEmpty(),
+  param('cueId').isString().notEmpty(),
+  body('revision').optional().isInt().toInt(),
+  body('data').optional().isObject(),
+  requestValidationFunction,
+];
+
+export const timelineCueDeleteValidator = [
+  param('rundownId').isString().trim().notEmpty(),
+  param('cueId').isString().notEmpty(),
+  query('revision').optional().isInt().toInt(),
   requestValidationFunction,
 ];
 

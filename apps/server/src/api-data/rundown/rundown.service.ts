@@ -15,6 +15,10 @@ import {
   Rundown,
   RundownImportMergeStrategy,
   RundownCues,
+  TimelineCueChange,
+  TimelineCueId,
+  TimelineCuePatch,
+  TimelineCuePost,
   isOntimeDelay,
   isOntimeEvent,
   isOntimeGroup,
@@ -24,6 +28,7 @@ import {
   generateId,
   getErrorMessage,
   getInsertAfterId,
+  isObjectEmpty,
   renameScriptSource,
   resolveInsertParent,
   validateRundownTitle,
@@ -54,9 +59,14 @@ import {
   InvalidCustomFieldLabelError,
   InvalidEntryOperationError,
   InvalidRundownTitleError,
+  InvalidTimelineCueError,
   RundownDeleteConflictError,
+  StaleEntryError,
+  StaleTimelineCueError,
+  TimelineCueExistsError,
+  TimelineCueNotFoundError,
 } from './rundown.errors.js';
-import { parseRundown, parseTimelineCues, sanitiseCustomFields } from './rundown.parser.js';
+import { parseRundown, parseTimelineCue, parseTimelineCues, sanitiseCustomFields } from './rundown.parser.js';
 import {
   cloneRundown,
   getDuplicatedRundownTitle,
@@ -68,6 +78,8 @@ import {
   hasChanges,
   mergeRundownPreservingFields,
   eventDurationMatchGroupTarget,
+  getCueReferenceError,
+  stampCueRevisions,
 } from './rundown.utils.js';
 import { assertInsertAnchorExists, assertInsertAnchorInOrder, assertSingleInsertAnchor } from './rundown.validation.js';
 
@@ -130,8 +142,12 @@ export async function addEntry(rundownId: string, eventData: EventPostPayload): 
 
 /**
  * Applies a patch to an entry in the rundown
+ * A patch which carries a revision is refused if the entry has changed since, delays have no revision to compare
  */
-export async function editEntry(rundownId: string, patch: PatchWithId): Promise<OntimeEntry> {
+export async function editEntry(
+  rundownId: string,
+  { revision: seenRevision, ...patch }: PatchWithId & { revision?: number },
+): Promise<OntimeEntry> {
   const { rundown, customFields, commit } = createTransaction({ rundownId, mutableRundown: true });
   const currentEntry = rundown.entries[patch.id];
 
@@ -145,6 +161,10 @@ export async function editEntry(rundownId: string, patch: PatchWithId): Promise<
   // could the entry have been deleted?
   if (!currentEntry) {
     throw new EntryNotFoundError('Entry not found');
+  }
+
+  if (seenRevision !== undefined && !isOntimeDelay(currentEntry) && currentEntry.revision !== seenRevision) {
+    throw new StaleEntryError(currentEntry);
   }
 
   // we cannot allow patching to a different type
@@ -549,6 +569,99 @@ export async function setTimelineCues(rundownId: string, incoming: unknown): Pro
 }
 
 /**
+ * Adds a cue to a rundown, other cues stay as they are
+ * @throws if the id is taken, or the cue is not valid
+ */
+export async function addTimelineCue(rundownId: string, incoming: TimelineCuePost): Promise<TimelineCueChange> {
+  const { rundown, customFields, commit } = createTransaction({ rundownId, mutableRundown: true });
+  const cues = rundown.cues ?? {};
+  const cueId = incoming.id ?? generateId();
+  if (Object.hasOwn(cues, cueId)) throw new TimelineCueExistsError(cues[cueId]);
+
+  const cue = parseTimelineCue(cueId, incoming);
+  if (!cue) throw new InvalidTimelineCueError('A cue needs a track, a start and an end');
+  const nextCues = { ...cues, [cueId]: cue };
+  const referenceError = getCueReferenceError(cue, nextCues, rundown, customFields);
+  if (referenceError) throw new InvalidTimelineCueError(referenceError);
+
+  rundown.cues = nextCues;
+  return commitCueChange(rundown.id, cueId, cues, commit);
+}
+
+/**
+ * Applies a patch to a cue, other cues stay as they are
+ * @throws if the cue does not exist, has changed since the given revision, or would not be valid
+ */
+export async function editTimelineCue(
+  rundownId: string,
+  cueId: TimelineCueId,
+  { revision: seenRevision, data, ...patch }: TimelineCuePatch,
+): Promise<TimelineCueChange> {
+  const { rundown, customFields, commit } = createTransaction({ rundownId, mutableRundown: true });
+  const cues = rundown.cues ?? {};
+  const current = getUnchangedCue(cues, cueId, seenRevision);
+
+  const cue = parseTimelineCue(cueId, { ...current, ...patch, data: { ...current.data, ...data } });
+  if (!cue) throw new InvalidTimelineCueError('The track, the start or the end of the cue is not valid');
+  const nextCues = { ...cues, [cueId]: cue };
+  const referenceError = getCueReferenceError(cue, nextCues, rundown, customFields);
+  if (referenceError) throw new InvalidTimelineCueError(referenceError);
+
+  rundown.cues = nextCues;
+  return commitCueChange(rundown.id, cueId, cues, commit);
+}
+
+/**
+ * Deletes a cue, the cues which followed it keep their place
+ * @throws if the cue does not exist, or has changed since the given revision
+ */
+export async function deleteTimelineCue(
+  rundownId: string,
+  cueId: TimelineCueId,
+  seenRevision?: number,
+): Promise<TimelineCueChange> {
+  const { rundown, commit } = createTransaction({ rundownId, mutableRundown: true });
+  const cues = rundown.cues ?? {};
+  getUnchangedCue(cues, cueId, seenRevision);
+
+  rundown.cues = { ...cues };
+  delete rundown.cues[cueId];
+  return commitCueChange(rundown.id, cueId, cues, commit);
+}
+
+function getUnchangedCue(cues: Readonly<RundownCues>, cueId: TimelineCueId, seenRevision?: number) {
+  if (!Object.hasOwn(cues, cueId)) throw new TimelineCueNotFoundError(cueId);
+  const cue = cues[cueId];
+  if (seenRevision !== undefined && cue.revision !== seenRevision) throw new StaleTimelineCueError(cue);
+  return cue;
+}
+
+/**
+ * Commits an edit of one cue, and tells which other cues it changed
+ * The sender knows its own edit by the revision of the refetch, so it has to learn about the others here
+ */
+async function commitCueChange(
+  rundownId: string,
+  cueId: TimelineCueId,
+  before: Readonly<RundownCues>,
+  commit: ReturnType<typeof createTransaction>['commit'],
+): Promise<TimelineCueChange> {
+  // cues do not change the timing of the events
+  const { rundown, revision } = await commit(false);
+  notifyChange(RefetchKey.Rundown, revision, rundownId);
+
+  const after = rundown.cues ?? {};
+  return {
+    revision,
+    cue: after[cueId] ?? null,
+    changed: Object.values(after).filter(
+      (cue) => cue.id !== cueId && Object.hasOwn(before, cue.id) && cue.revision !== before[cue.id].revision,
+    ),
+    removed: Object.keys(before).filter((id) => id !== cueId && !Object.hasOwn(after, id)),
+  };
+}
+
+/**
  * Edits an existing custom field
  * In practice users can only change the label and the colour of the field
  * @throws if the field does not exist
@@ -727,6 +840,7 @@ export async function replaceRundown(rundownId: string, incoming: Readonly<Rundo
 
   const parsed = parseRundown({ ...incoming, id: rundownId }, customFields);
   parsed.revision = existing.revision + 1;
+  if (parsed.cues) parsed.cues = stampCueRevisions(parsed.cues, existing.cues, parsed.revision);
 
   await replaceStoredRundown(parsed);
 
@@ -790,6 +904,7 @@ export async function duplicateExistingRundown(id: string) {
   duplicatedRundown.id = generateId();
   duplicatedRundown.title = getDuplicatedRundownTitle(rundown.title);
   duplicatedRundown.revision = 0;
+  if (duplicatedRundown.cues) duplicatedRundown.cues = stampCueRevisions(duplicatedRundown.cues, undefined, 0);
 
   await dataProvider.setRundown(duplicatedRundown.id, duplicatedRundown);
 
@@ -819,7 +934,7 @@ async function parseImportAndCommitCustomFields(
 /**
  * Applies an imported rundown onto an existing rundown, keeping the existing identity while
  * taking structure and order from the incoming data.
- * - 'override' replaces all content with the incoming data
+ * - 'override' replaces all content with the incoming data, cues included when the incoming rundown has any
  * - 'merge' updates matched entries with only the fields the spreadsheet provided, keeping the rest
  *   (e.g. automations) from the existing entry
  *
@@ -841,8 +956,13 @@ export async function applyImportToRundown(
   const source =
     strategy === 'merge'
       ? mergeRundownPreservingFields(incomingRundown, existing, providedFields)
-      : // the sheet has no cues, those which still have their events are kept
-        { ...incomingRundown, id: existing.id, title: existing.title, cues: existing.cues };
+      : {
+          ...incomingRundown,
+          id: existing.id,
+          title: existing.title,
+          // a sheet has no cues, those which still have their events are kept
+          cues: isObjectEmpty(incomingRundown.cues ?? {}) ? existing.cues : incomingRundown.cues,
+        };
   const parsed = await parseImportAndCommitCustomFields(source, incomingCustomFields);
   await replaceRundown(targetRundownId, parsed);
 
@@ -863,6 +983,7 @@ export async function createRundownFromImport(
   // assign a fresh id so we never collide with an existing rundown
   const parsed = await parseImportAndCommitCustomFields({ ...incomingRundown, id: generateId() }, incomingCustomFields);
   parsed.revision = 0;
+  if (parsed.cues) parsed.cues = stampCueRevisions(parsed.cues, undefined, 0);
 
   // initRundown persists the new rundown, makes it the loaded rundown and notifies clients
   await initRundown(parsed, dataProvider.getCustomFields(), true);

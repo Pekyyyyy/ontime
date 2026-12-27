@@ -10,6 +10,7 @@ import { getNodeId } from '../../services/app-state-service/appState.service.js'
 import { getCurrentProject } from '../../services/project-service/project.service.js';
 import { runtimeService } from '../../services/runtime-service/runtime.service.js';
 import { publicDir } from '../../setup/index.js';
+import { supportedFeatures } from '../../setup/supportedFeatures.js';
 import { hashPassword } from '../../utils/hash.js';
 import { getNetworkInterfaces } from '../../utils/network.js';
 import { getTimezoneLabel } from '../../utils/time.js';
@@ -32,6 +33,7 @@ export async function getSessionStats(): Promise<SessionStats> {
     playback,
     timezone: getTimezoneLabel(startedAt),
     version: ONTIME_VERSION,
+    features: supportedFeatures,
     nodeId: getNodeId(),
     projectId: getDataProvider().getProjectId(),
   };
@@ -51,6 +53,7 @@ export function getInfo(): GetInfo {
   return {
     networkInterfaces: ni,
     version,
+    features: supportedFeatures,
     serverPort: port,
     publicDir: publicDir.root,
   };

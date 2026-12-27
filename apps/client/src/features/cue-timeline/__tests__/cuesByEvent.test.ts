@@ -24,6 +24,9 @@ function makeCue(patch: Partial<TimelineCue> & Pick<TimelineCue, 'id'>): Timelin
     end: { trigger: 'duration', duration: 1000 },
     goMode: 'auto',
     followsDelay: true,
+    standby: 0,
+    data: {},
+    revision: 0,
     ...patch,
   };
 }

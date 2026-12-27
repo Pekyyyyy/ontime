@@ -7,6 +7,8 @@ import {
   getEventGoCues,
   getNextCue,
   getNextCueInEvent,
+  getNextFireTime,
+  isCueStandingBy,
   isOneShotCue,
   panicCuePlayback,
   settleCuePlayback,
@@ -28,6 +30,9 @@ function makeCue(patch: Partial<TimelineCue> & Pick<TimelineCue, 'id'>): Timelin
     end: { trigger: 'duration', duration: 100 },
     goMode: 'auto',
     followsDelay: true,
+    standby: 0,
+    data: {},
+    revision: 0,
     ...patch,
   };
 }
@@ -181,5 +186,39 @@ describe('getNextCueInEvent() with a cue which moves the show on', () => {
     );
     const resolved = resolveTimelineCues(cues, spans);
     expect(getNextCueInEvent(cues, resolved, spans[0], {})).toBe('sting');
+  });
+});
+
+describe('getNextFireTime()', () => {
+  const cues = toCues(
+    makeCue({ id: 'past' }),
+    makeCue({ id: 'manual', goMode: 'manual', start: { trigger: 'inside-event', eventId: 'e1', offset: 200 } }),
+    makeCue({ id: 'auto', start: { trigger: 'inside-event', eventId: 'e1', offset: 300 } }),
+  );
+  const schedule = getCueSchedule(cues, resolveTimelineCues(cues, spans), {}, 0);
+
+  it('is the time of the next cue which fires by itself', () => {
+    expect(getNextFireTime(cues, schedule, {}, 1100)).toBe(1300);
+  });
+
+  it('is null when no cue is waiting for its time', () => {
+    expect(getNextFireTime(cues, schedule, {}, 1300)).toBeNull();
+  });
+});
+
+describe('isCueStandingBy()', () => {
+  const times = { start: 1000, end: 1100 };
+  const cue = makeCue({ id: 'a', standby: 200, goMode: 'manual' });
+
+  it('stands by from its standby time until its GO', () => {
+    expect(isCueStandingBy(cue, times, undefined, 799)).toBe(false);
+    expect(isCueStandingBy(cue, times, undefined, 800)).toBe(true);
+    expect(isCueStandingBy(cue, times, undefined, 60_000)).toBe(true);
+    expect(isCueStandingBy(cue, times, { status: 'running', firedAt: 1000, endsAt: 1100 }, 1000)).toBe(false);
+  });
+
+  it('does not stand by without a standby time, or once an automatic cue missed its time', () => {
+    expect(isCueStandingBy({ ...cue, standby: 0 }, times, undefined, 1000)).toBe(false);
+    expect(isCueStandingBy({ ...cue, goMode: 'auto' }, times, undefined, 60_000)).toBe(false);
   });
 });

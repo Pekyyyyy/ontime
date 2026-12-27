@@ -1,0 +1,30 @@
+.status {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.25rem 0.5rem;
+  border-left: 3px solid $white-20;
+  background-color: $white-7;
+  color: $ui-white;
+  font-size: 0.75rem;
+  flex-shrink: 0;
+}
+
+.external {
+  border-left-color: $orange-500;
+}
+
+.lost {
+  border-left-color: $red-500;
+  background-color: color-mix(in srgb, $red-500 25%, $gray-1250);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+}
+
+.timecode {
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}

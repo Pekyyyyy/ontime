@@ -2,6 +2,7 @@ import { lazy } from 'react';
 
 import { RundownScopeProvider } from '../../common/context/RundownScopeContext';
 import TrackingPlaybackBar from '../../features/control/playback/tracking-playback-bar/TrackingPlaybackBar';
+import CueControlStatus from '../../features/cue-timeline/CueControlStatus';
 import { AppMode } from '../../ontimeConfig';
 import TitleList from './title-list/TitleList';
 import { EditorLayoutMode, useEditorLayout } from './useEditorLayout';
@@ -47,6 +48,7 @@ function EditorLayout() {
             <Rundown />
           </div>
         </div>
+        <CueControlStatus />
         <TrackingPlaybackBar />
       </div>
     );

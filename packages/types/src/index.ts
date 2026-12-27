@@ -24,7 +24,13 @@ export { TimerType } from './definitions/TimerType.type.js';
 export type { Day, Duration, Instant, TimeOfDay } from './definitions/core/Temporal.js';
 
 // ---> Report
-export type { OntimeReport, OntimeEventReport, ReportData, ShowReport } from './definitions/core/Report.type.js';
+export type {
+  OntimeCueReport,
+  OntimeReport,
+  OntimeEventReport,
+  ReportData,
+  ShowReport,
+} from './definitions/core/Report.type.js';
 
 // ---> Automations
 export { ontimeActionKeyValues } from './definitions/core/Automation.type.js';
@@ -79,11 +85,15 @@ export type {
 export type {
   RundownCues,
   TimelineCue,
+  TimelineCueChange,
+  TimelineCueData,
   TimelineCueEnd,
   TimelineCueEndTrigger,
   TimelineCueGoMode,
   TimelineCueNextEvent,
   TimelineCueId,
+  TimelineCuePatch,
+  TimelineCuePost,
   TimelineCueStart,
   TimelineCueStartTrigger,
 } from './definitions/core/TimelineCue.type.js';
@@ -97,6 +107,7 @@ export type {
   GetUrl,
   ProjectFileList,
   ProjectFile,
+  ConflictResponse,
   ErrorResponse,
   ProjectFileListResponse,
   MessageResponse,
@@ -130,7 +141,7 @@ export type {
 export { MessageTag } from './api/websocket/data.type.js';
 export type { WsPacketToServer, WsPacketToClient } from './api/websocket/data.type.js';
 export { RefetchKey } from './api/websocket/refetch.type.js';
-export type { ApiAction, ApiActionTag, ApiResponse } from './api/websocket/api.type.js';
+export type { ApiAction, ApiActionTag, ApiErrorResponse, ApiRequestId, ApiResponse } from './api/websocket/api.type.js';
 // SERVER RUNTIME
 export { type Log, LogLevel, LogOrigin } from './definitions/runtime/Logger.type.js';
 export { Playback } from './definitions/runtime/Playback.type.js';
@@ -141,7 +152,15 @@ export type { RundownState } from './definitions/runtime/RundownState.type.js';
 export type { Offset } from './definitions/runtime/Offset.type.js';
 export { OffsetMode } from './definitions/runtime/Offset.type.js';
 export type { RuntimeStore } from './definitions/runtime/RuntimeStore.type.js';
-export type { CuePlayback, CuePlaybackEntry, CuePlaybackStatus } from './definitions/runtime/CuePlayback.type.js';
+export type {
+  CueControl,
+  CueControlMode,
+  CueGoRequest,
+  CuePlayback,
+  CuePlaybackEntry,
+  CuePlaybackStatus,
+  Timecode,
+} from './definitions/runtime/CuePlayback.type.js';
 export { defaultTeleprompterSpeed, runtimeStorePlaceholder } from './definitions/runtime/RuntimeStore.js';
 export type {
   TeleprompterBlackout,

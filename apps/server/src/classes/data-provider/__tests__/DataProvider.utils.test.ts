@@ -87,6 +87,7 @@ describe('safeMerge', () => {
       timeFormat: baseDb.settings.timeFormat,
       language: 'pt',
       auxTimerNames: baseDb.settings.auxTimerNames,
+      cueControl: 'ontime',
     });
   });
 

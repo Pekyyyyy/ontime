@@ -7,6 +7,7 @@ import type {
   RundownCues,
   TimelineCue,
   TimelineCueId,
+  TimelineCuePatch,
 } from 'ontime-types';
 import {
   MILLIS_PER_MINUTE,
@@ -24,6 +25,7 @@ import {
   layoutTimelineCues,
   resolveTimelineCues,
 } from 'ontime-utils';
+import isEqual from 'react-fast-compare';
 
 export type TimelineOrientation = 'horizontal' | 'vertical';
 
@@ -255,6 +257,9 @@ export function makeCueAt(
     end: { trigger: 'duration', duration: 0 },
     goMode: 'auto',
     followsDelay: true,
+    standby: 0,
+    data: {},
+    revision: 0,
   };
   const start = anchorStartAt({ trigger: 'event-go', eventId: span.id }, time, { spans, resolved: {}, snap });
   const startTime = resolveTimelineCues({ draft: { ...draftCue, start } }, spans).draft?.start ?? time;
@@ -270,6 +275,9 @@ export function makeCueAt(
     end: next ? { trigger: 'event-go', eventId: next.id } : { trigger: 'duration', duration: MILLIS_PER_MINUTE },
     goMode: 'auto',
     followsDelay: true,
+    standby: 0,
+    data: {},
+    revision: 0,
   };
 }
 
@@ -316,6 +324,9 @@ export function makeLinkedCue(
     end: { trigger: 'duration', duration },
     goMode: 'auto',
     followsDelay: true,
+    standby: 0,
+    data: {},
+    revision: 0,
   };
 }
 
@@ -341,6 +352,21 @@ export function removeCue(
     result[dependent.id] = { ...dependent, start };
   }
   return result;
+}
+
+/**
+ * What has to be sent to turn a cue into another version of it, fields which did not change are left out
+ */
+export function getCuePatch(from: TimelineCue, to: TimelineCue): TimelineCuePatch {
+  const { id: _id, revision: _revision, data, ...fields } = to;
+  const patch: TimelineCuePatch = Object.fromEntries(
+    Object.entries(fields).filter(([key, value]) => !isEqual(value, from[key as keyof TimelineCue])),
+  );
+  if (!isEqual(data, from.data)) {
+    const removed = Object.keys(from.data).filter((key) => !(key in data));
+    patch.data = { ...data, ...Object.fromEntries(removed.map((key) => [key, null])) };
+  }
+  return patch;
 }
 
 /**
